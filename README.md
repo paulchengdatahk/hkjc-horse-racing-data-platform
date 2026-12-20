@@ -224,4 +224,4 @@ A personal learning and portfolio project. Data comes from public web pages and 
 
 ## Author
 
-Paul Cheng, Hong Kong data analyst. This project is the record of starting from business questions, designing the specifications and verification standards myself, and building, step by step, a system that runs for real.
+Paul Cheng, Hong Kong data analyst / analytics engineer. This project is the record of starting from business questions, designing the specifications and verification standards myself, and building, step by step, a system that runs for real.
