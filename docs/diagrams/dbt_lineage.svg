@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2380" height="1400" viewBox="0 0 2380 1400" font-family="Arial, Helvetica, sans-serif">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#56ccf2"/></marker></defs>
+<rect width="2380" height="1400" fill="#07111f"/>
+<text x="50" y="62" font-size="36" font-weight="700" fill="#f1f5f9">dbt Data Lineage</text>
+<text x="50" y="96" font-size="18" fill="#9fb3c8">Raw sources to staging to fact, dimensions and analytical marts. Arrows follow dbt ref() dependencies.</text>
+<rect x="30" y="140" width="340" height="1030" rx="18" fill="#0a1a2e" stroke="#1e3a56" stroke-width="1.5"/>
+<text x="200.0" y="174" font-size="20" font-weight="600" fill="#9fb3c8" text-anchor="middle">Raw Sources</text>
+<rect x="440" y="140" width="830" height="1030" rx="18" fill="#0a1a2e" stroke="#1e3a56" stroke-width="1.5"/>
+<text x="855.0" y="174" font-size="20" font-weight="600" fill="#9fb3c8" text-anchor="middle">Staging</text>
+<rect x="1390" y="252" width="400" height="760" rx="18" fill="#0a1a2e" stroke="#1e3a56" stroke-width="1.5"/>
+<text x="1590.0" y="286" font-size="20" font-weight="600" fill="#9fb3c8" text-anchor="middle">Fact and Dimensions</text>
+<rect x="1930" y="140" width="420" height="1030" rx="18" fill="#0a1a2e" stroke="#1e3a56" stroke-width="1.5"/>
+<text x="2140.0" y="174" font-size="20" font-weight="600" fill="#9fb3c8" text-anchor="middle">Analytical Marts</text>
+<path d="M 350 230 C 410 230, 404 230, 464 230" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 350 370 C 410 370, 404 370, 464 370" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 350 510 C 410 510, 404 510, 464 510" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 350 650 C 410 650, 404 650, 464 650" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 350 790 C 410 790, 404 790, 464 790" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 350 930 C 410 930, 404 930, 464 930" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 350 1070 C 410 1070, 404 1070, 464 1070" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 644 C 850 644, 814 910, 874 910" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 324 C 850 324, 814 924, 874 924" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 790 C 850 790, 814 936, 874 936" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 504 C 850 504, 814 950, 874 950" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 1240 930 C 1318 930, 1336 920, 1414 920" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 656 C 1071 656, 1133 778, 1414 778" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 338 C 1071 338, 1133 792, 1414 792" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 350 C 1071 350, 1133 648, 1414 648" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 516 C 1071 516, 1133 662, 1414 662" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 364 C 1071 364, 1133 495, 1414 495" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 376 C 1071 376, 1133 335, 1414 335" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 1760 745 L 1869 745 Q 1895 745 1895 719 L 1895 276 Q 1895 250 1921 247 L 1954 242" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 345 L 834 345 Q 860 345 860 319 L 860 208 Q 860 182 886 182 L 1874 182 Q 1900 182 1922 196 L 1954 215" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 230 C 1314 230, 1430 243, 1954 243" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 400 L 809 400 Q 835 400 835 426 L 835 1199 Q 835 1225 861 1225 L 1874 1225 Q 1900 1225 1909 1201 L 1954 1085" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 790 416 C 1314 416, 1430 370, 1954 370" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 1760 900 C 1847 900, 1867 650, 1954 650" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 1760 914 C 1847 914, 1867 510, 1954 510" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 1760 926 C 1847 926, 1867 790, 1954 790" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 1760 940 C 1847 940, 1867 917, 1954 917" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 630 1112 L 630 1319 Q 630 1345 656 1345 L 1889 1345 Q 1915 1345 1915 1319 L 1915 1001 Q 1915 975 1939 966 L 1954 960" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<path d="M 630 972 L 630 1259 Q 630 1285 656 1285 L 1859 1285 Q 1885 1285 1885 1259 L 1885 981 Q 1885 955 1911 951 L 1954 945" fill="none" stroke="#56ccf2" stroke-width="2" opacity="0.85" marker-end="url(#arrow)"/>
+<rect x="50" y="188.0" width="300" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="200.0" y="238" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">raw.dividend</text>
+<rect x="50" y="328.0" width="300" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="200.0" y="378" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">raw.race_result</text>
+<rect x="50" y="468.0" width="300" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="200.0" y="518" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">raw.horse_info</text>
+<rect x="50" y="608.0" width="300" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="200.0" y="658" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">raw.race</text>
+<rect x="50" y="748.0" width="300" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="200.0" y="798" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">raw.sectional_result</text>
+<rect x="50" y="888.0" width="300" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="200.0" y="938" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">raw.vet_database</text>
+<rect x="50" y="1028.0" width="300" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="200.0" y="1078" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">raw.vet_record</text>
+<rect x="470" y="188.0" width="320" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="630.0" y="238" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">stg_dividend</text>
+<rect x="470" y="328.0" width="320" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="630.0" y="378" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">stg_race_result</text>
+<rect x="470" y="468.0" width="320" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="630.0" y="518" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">stg_horse_info</text>
+<rect x="470" y="608.0" width="320" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="630.0" y="658" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">stg_race</text>
+<rect x="470" y="748.0" width="320" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="630.0" y="798" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">stg_sectional</text>
+<rect x="470" y="888.0" width="320" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="630.0" y="938" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">stg_vet_database</text>
+<rect x="470" y="1028.0" width="320" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="630.0" y="1078" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">stg_vet_record</text>
+<rect x="880" y="888.0" width="360" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="1060.0" y="926" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">stg_cleaned_race_data</text>
+<text x="1060.0" y="956" font-size="16" fill="#9fb3c8" text-anchor="middle">race + result + sectional + horse info</text>
+<rect x="1420" y="293.0" width="340" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="1590.0" y="343" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">dim_trainer</text>
+<rect x="1420" y="453.0" width="340" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="1590.0" y="503" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">dim_jockey</text>
+<rect x="1420" y="613.0" width="340" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="1590.0" y="663" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">dim_horse</text>
+<rect x="1420" y="743.0" width="340" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="1590.0" y="793" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">dim_race</text>
+<rect x="1420" y="878.0" width="340" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="1590.0" y="916" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">fact_race_result</text>
+<text x="1590.0" y="946" font-size="16" fill="#9fb3c8" text-anchor="middle">one row per horse per race</text>
+<rect x="1960" y="188.0" width="360" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="2140.0" y="226" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">race_summary</text>
+<text x="2140.0" y="256" font-size="16" fill="#9fb3c8" text-anchor="middle">one row per race</text>
+<rect x="1960" y="328.0" width="360" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="2140.0" y="378" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">horse_form</text>
+<rect x="1960" y="468.0" width="360" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="2140.0" y="518" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">draw_bias</text>
+<rect x="1960" y="608.0" width="360" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="2140.0" y="658" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">trainer_form</text>
+<rect x="1960" y="748.0" width="360" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="2140.0" y="798" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">odds_calibration</text>
+<rect x="1960" y="888.0" width="360" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="2140.0" y="938" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">vet_return</text>
+<rect x="1960" y="1028.0" width="360" height="84" rx="16" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="2140.0" y="1078" font-size="23" font-weight="700" fill="#f1f5f9" text-anchor="middle">jockey_form_30d</text>
+</svg>

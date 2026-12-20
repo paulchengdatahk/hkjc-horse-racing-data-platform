@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1240" viewBox="0 0 1600 1240" font-family="Arial, Helvetica, sans-serif"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#56ccf2"/></marker></defs><rect width="1600" height="1240" fill="#07111f"/>
+<text x="40" y="52" font-size="34" font-weight="700" fill="#f1f5f9">End-to-End Pipeline Flow (9 tasks)</text>
+<text x="40" y="82" font-size="17" fill="#9fb3c8">Main race branch in the centre; veterinary branches run independently.</text>
+<path d="M 800 222 L 800 278" fill="none" stroke="#56ccf2" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 800 350 L 800 406" fill="none" stroke="#56ccf2" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 800 478 L 800 534" fill="none" stroke="#56ccf2" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 800 606 L 800 662" fill="none" stroke="#56ccf2" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 800 734 L 800 790" fill="none" stroke="#56ccf2" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 800 862 L 800 918" fill="none" stroke="#56ccf2" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 600 186 L 470 186 L 470 442 L 442 442" fill="none" stroke="#56ccf2" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 1000 186 L 1130 186 L 1130 442 L 1158 442" fill="none" stroke="#56ccf2" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 800 990 L 800 1052" fill="none" stroke="#56ccf2" stroke-width="2.2" stroke-dasharray="8 7" marker-end="url(#arrow)"/>
+<rect x="600" y="150" width="400" height="72" rx="14" fill="#102a44" stroke="#38bdf8" stroke-width="2"/>
+<text x="800.0" y="182.0" text-anchor="middle" font-size="21" font-weight="700" fill="#f1f5f9">update_calendar</text>
+<text x="800.0" y="210.0" text-anchor="middle" font-size="15" fill="#9fb3c8">PythonOperator</text>
+<rect x="600" y="278" width="400" height="72" rx="14" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="800.0" y="310.0" text-anchor="middle" font-size="21" font-weight="700" fill="#f1f5f9">check_calendar</text>
+<text x="800.0" y="338.0" text-anchor="middle" font-size="15" fill="#9fb3c8">ShortCircuitOperator, trigger_rule: all_done</text>
+<rect x="600" y="406" width="400" height="72" rx="14" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="800.0" y="438.0" text-anchor="middle" font-size="21" font-weight="700" fill="#f1f5f9">fetch_and_load</text>
+<text x="800.0" y="466.0" text-anchor="middle" font-size="15" fill="#9fb3c8">PythonOperator</text>
+<rect x="600" y="534" width="400" height="72" rx="14" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="800.0" y="566.0" text-anchor="middle" font-size="21" font-weight="700" fill="#f1f5f9">validate</text>
+<text x="800.0" y="594.0" text-anchor="middle" font-size="15" fill="#9fb3c8">BashOperator</text>
+<rect x="600" y="662" width="400" height="72" rx="14" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="800.0" y="694.0" text-anchor="middle" font-size="21" font-weight="700" fill="#f1f5f9">export_parquet</text>
+<text x="800.0" y="722.0" text-anchor="middle" font-size="15" fill="#9fb3c8">PythonOperator</text>
+<rect x="600" y="790" width="400" height="72" rx="14" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="800.0" y="822.0" text-anchor="middle" font-size="21" font-weight="700" fill="#f1f5f9">dbt_run</text>
+<text x="800.0" y="850.0" text-anchor="middle" font-size="15" fill="#9fb3c8">BashOperator</text>
+<rect x="600" y="918" width="400" height="72" rx="14" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="800.0" y="950.0" text-anchor="middle" font-size="21" font-weight="700" fill="#f1f5f9">dbt_test</text>
+<text x="800.0" y="978.0" text-anchor="middle" font-size="15" fill="#9fb3c8">BashOperator, 104 tests</text>
+<rect x="80" y="406" width="360" height="72" rx="14" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="260.0" y="438.0" text-anchor="middle" font-size="21" font-weight="700" fill="#f1f5f9">capture_vet_records</text>
+<text x="260.0" y="466.0" text-anchor="middle" font-size="15" fill="#9fb3c8">PythonOperator, trigger_rule: all_done</text>
+<rect x="1160" y="406" width="360" height="72" rx="14" fill="#0e2238" stroke="#38bdf8" stroke-width="2"/>
+<text x="1340.0" y="438.0" text-anchor="middle" font-size="21" font-weight="700" fill="#f1f5f9">capture_vet_database</text>
+<text x="1340.0" y="466.0" text-anchor="middle" font-size="15" fill="#9fb3c8">PythonOperator, trigger_rule: all_done</text>
+<text x="260" y="540" text-anchor="middle" font-size="15" font-weight="400" fill="#9fb3c8">independent branch</text>
+<text x="1340" y="540" text-anchor="middle" font-size="15" font-weight="400" fill="#9fb3c8">independent branch</text>
+<rect x="380" y="1052" width="840" height="104" rx="14" fill="#0a1a2c" stroke="#64748b" stroke-width="1.6" stroke-dasharray="7 6"/>
+<text x="800" y="1092" text-anchor="middle" font-size="17" font-weight="700" fill="#f1f5f9">Notifications are callbacks, not DAG tasks:</text>
+<text x="800" y="1124" text-anchor="middle" font-size="16" font-weight="400" fill="#9fb3c8">task failure callbacks and a DAG success callback post to Discord.</text></svg>
