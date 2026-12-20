@@ -1,0 +1,31 @@
+# Airflow image for the HKJC pipeline.
+# Base: official Apache Airflow 2.9.3 (Python 3.12). Adds the HKJC
+# pipeline's Python deps plus dbt-postgres, so the DAG can import
+# backfill.py / validate.py and run `dbt run` / `dbt test` in-container.
+# No secrets, no Windows paths, Linux only.
+#
+FROM apache/airflow:2.9.3-python3.12
+
+USER airflow
+COPY docker/requirements-airflow.txt /tmp/requirements-airflow.txt
+COPY docker/constraints-2.9.3.txt /tmp/constraints-2.9.3.txt
+ARG PIP_CERT=""
+ARG HTTPS_PROXY=""
+ARG HTTP_PROXY=""
+# The Airflow constraints file is REQUIRED: without it pip's resolver
+# spins for ~24 min and dies with ResolutionTooDeep (seen 2026-12-11).
+# The constraints pin the versions the apache/airflow:2.9.3 image was
+# built against; requirements-airflow.txt matches those pins.
+RUN if [ -n "$PIP_CERT" ]; then \
+      PIP_CERT="$PIP_CERT" pip install --no-cache-dir \
+        --constraint /tmp/constraints-2.9.3.txt \
+        -r /tmp/requirements-airflow.txt; \
+    else \
+      pip install --no-cache-dir \
+        --constraint /tmp/constraints-2.9.3.txt \
+        -r /tmp/requirements-airflow.txt; \
+    fi
+
+# dbt needs a writable home for its target/ + logs; the project is
+# mounted at /opt/airflow/dbt by Compose, so nothing is baked in here.
+WORKDIR /opt/airflow

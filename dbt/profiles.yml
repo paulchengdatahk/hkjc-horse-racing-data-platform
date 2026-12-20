@@ -1,0 +1,18 @@
+# dbt profiles — NO credentials in this file. Everything comes from env vars.
+# Local / Windows dev: copy the .env.example values into a .env file and
+# export them before running dbt (dbt does not read .env itself).
+#   HKJC_DB_HOST, HKJC_DB_PORT, HKJC_DB_USER, HKJC_DB_PASSWORD,
+#   HKJC_DB_NAME, HKJC_DB_SCHEMA (default: staging), HKJC_DB_THREADS
+hkjc:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('HKJC_DB_HOST', 'localhost') }}"
+      port: "{{ env_var('HKJC_DB_PORT', '5432') | int }}"
+      user: "{{ env_var('HKJC_DB_USER', 'postgres') }}"
+      password: "{{ env_var('HKJC_DB_PASSWORD', '') }}"
+      dbname: "{{ env_var('HKJC_DB_NAME', 'hkjc') }}"
+      schema: "{{ env_var('HKJC_DB_SCHEMA', 'staging') }}"
+      threads: "{{ env_var('HKJC_DB_THREADS', '4') | int }}"
+      keepalives_idle: 0

@@ -1,0 +1,144 @@
+# HKJC race-results pipeline — Docker Compose stack.
+#
+# Services: postgres (warehouse + Airflow metadata DB + Metabase app DB,
+# all as separate DATABASES on one Postgres 16 server), airflow-scheduler,
+# airflow-webserver, metabase. Linux containers only, relative paths only,
+# all secrets via .env (see .env.example). No Windows paths anywhere.
+#
+# Showcase stack: localhost-only port bindings. For remote access,
+# put it behind your own VPN/reverse proxy; never publish these ports.
+
+x-airflow-common: &airflow-common
+  image: hkjc-airflow:latest
+  build:
+    context: .
+    dockerfile: docker/Dockerfile.airflow
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:-airflow_user}:${AIRFLOW_DB_PASSWORD}@postgres:5432/${AIRFLOW_DB}
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    # REST API auth: basic auth so the API can be called with
+    # curl -u admin:<password> (and so `airflow dags trigger` works).
+    # The default session backend only works from a browser login.
+    AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth
+    AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
+    AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "30"
+    # HKJC code + dbt connection (the DAG and dbt read these)
+    HKJC_DSN: ${HKJC_DSN}
+    HKJC_DB_HOST: postgres
+    HKJC_DB_PORT: "5432"
+    HKJC_DB_USER: ${PIPELINE_DB_USER:-pipeline_user}
+    HKJC_DB_PASSWORD: ${PIPELINE_DB_PASSWORD}
+    HKJC_DB_NAME: ${POSTGRES_DB}
+    HKJC_DB_SCHEMA: staging
+    DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+    AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER}
+    AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+    AIRFLOW_ADMIN_EMAIL: ${AIRFLOW_ADMIN_EMAIL}
+    TZ: Asia/Hong_Kong
+  volumes:
+    # Whole project: DAG imports backfill.py / validate.py / hkjc_parse.py
+    # from here, and data/raw_html + data/exports live here too.
+    - ./:/opt/airflow/hkjc
+    - ./dags:/opt/airflow/dags
+    - ./dbt:/opt/airflow/dbt
+    - ./logs:/opt/airflow/logs
+    - ./plugins:/opt/airflow/plugins
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: hkjc-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      TZ: Asia/Hong_Kong
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # First start only: create the warehouse schema, then the separate
+      # airflow + metabase application databases.
+      - ./sql/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./docker/initdb/002_app_dbs.sql:/docker-entrypoint-initdb.d/002_app_dbs.sql:ro
+      - ./sql/002_vet_record.sql:/docker-entrypoint-initdb.d/003_vet_record.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB} -p 5432"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: hkjc-airflow-init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db migrate
+        airflow users create \
+          --username "$${AIRFLOW_ADMIN_USER}" \
+          --password "$${AIRFLOW_ADMIN_PASSWORD}" \
+          --firstname Admin --lastname User \
+          --role Admin --email "$${AIRFLOW_ADMIN_EMAIL}" || true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  airflow-scheduler:
+    <<: *airflow-common
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    container_name: hkjc-airflow-scheduler
+    command: scheduler
+    restart: unless-stopped
+
+  airflow-webserver:
+    <<: *airflow-common
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    container_name: hkjc-airflow-webserver
+    command: webserver
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  metabase:
+    image: metabase/metabase:v0.50.30
+    container_name: hkjc-metabase
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: ${METABASE_DB}
+      MB_DB_PORT: "5432"
+      MB_DB_USER: ${METABASE_DB_USER:-metabase_app}
+      MB_DB_PASS: ${METABASE_DB_PASSWORD}
+      MB_DB_HOST: postgres
+      JAVA_OPTS: ${METABASE_JAVA_OPTS:-}
+      TZ: Asia/Hong_Kong
+    ports:
+      - "127.0.0.1:${METABASE_PORT}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:

@@ -1,0 +1,40 @@
+version: 2
+
+sources:
+  - name: raw
+    database: "{{ env_var('HKJC_DB_NAME', 'hkjc') }}"
+    schema: raw
+    description: >
+      Raw HKJC data, parsed verbatim from source HTML by hkjc_parse.py and
+      loaded with ON CONFLICT upserts. Never cleaned here — cleaning is the
+      staging models' job. See sql/001_schema.sql for the DDL.
+    tables:
+      - name: racing_calendar
+        description: Race days and venues from Fixture.aspx. race_count is NULL when unknown.
+      - name: race
+        description: One row per race. status in scheduled / completed / cancelled / unknown.
+      - name: race_result
+        description: >
+          One row per horse per race. finish_position is raw text
+          ('1 平頭馬', 'WV', '---'); jockey_id / trainer_id are HKJC link
+          codes (AVB, CCW), not Chinese names.
+      - name: sectional_result
+        description: One row per horse per race, sectional times in seconds. Short races have NULL later sections.
+      - name: dividend
+        description: >
+          One row per race/pool/winning-combination. dividend_raw is kept
+          verbatim ('349,150.00/$1.0', '退款', 'F' legs) — see stg_dividend.
+      - name: horse_info
+        description: One row per horse. Retired horses have NULL trainer/age/season-start rating.
+      - name: vet_record
+        description: >
+          Veterinary records （傷患紀錄） captured before each meeting from
+          veterinaryrecord page (next meeting only, no backfill). One row
+          per incident per racecard appearance; bold = since last run.
+          See sql/002_vet_record.sql.
+      - name: vet_database
+        description: >
+          Veterinary Records Database （傷患紀錄資料庫） nightly snapshots
+          from ovedatabase?SelDate=full. Current horses only —
+          SURVIVORSHIP BIAS, kept separate from vet_record, never merge.
+          See sql/003_vet_database.sql.

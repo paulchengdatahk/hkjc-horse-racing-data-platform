@@ -1,0 +1,39 @@
+# HKJC dbt project — staging + mart layers.
+# Replaces transformer_function's DATA_CLEANSING SQL (staging) and adds the
+# analysis layer Metabase reads (mart). Target warehouse: Postgres
+# (see profiles.yml — all credentials via env vars).
+# Local testing without Postgres: see README.md — staging model SQL is written
+# to be portable to DuckDB, and test_dbt_staging_duckdb.py runs each model
+# SELECT against the Parquet exports in data/exports/parquet/ and
+# data/parquet_test/.
+
+name: 'hkjc'
+version: '0.1.0'
+config-version: 2
+
+profile: 'hkjc'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  hkjc:
+    staging:
+      +materialized: view
+      # NOTE: no +schema here — profiles.yml already sets schema=staging.
+      # Setting +schema: staging as well made dbt create staging_staging.
+    mart:
+      +materialized: table
+      # +schema: mart lands in schema "mart" exactly, because
+      # macros/generate_schema_name.sql returns a custom schema as-is
+      # instead of prefixing it with the target schema.
+      +schema: mart

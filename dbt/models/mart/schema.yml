@@ -1,0 +1,202 @@
+version: 2
+
+models:
+  - name: dim_race
+    description: One row per race, including cancelled races.
+    columns:
+      - name: race_id
+        tests:
+          - unique
+          - not_null
+      - name: race_date
+        tests:
+          - not_null
+      - name: venue
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['ST', 'HV']
+      - name: status
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['scheduled', 'completed', 'cancelled', 'unknown']
+      - name: runners
+        tests:
+          - not_null
+
+  - name: dim_horse
+    description: One row per horse seen in race results; horse_info is a left join.
+    columns:
+      - name: horse_id
+        tests:
+          - unique
+          - not_null
+      - name: first_seen_date
+        tests:
+          - not_null
+      - name: last_seen_date
+        tests:
+          - not_null
+      - name: total_runs
+        tests:
+          - not_null
+
+  - name: dim_jockey
+    description: One row per jockey, keyed by HKJC jockey code.
+    columns:
+      - name: jockey_id
+        tests:
+          - unique
+          - not_null
+      - name: jockey_name
+        tests:
+          - not_null
+      - name: total_rides
+        tests:
+          - not_null
+
+  - name: dim_trainer
+    description: One row per trainer, keyed by HKJC trainer code.
+    columns:
+      - name: trainer_id
+        tests:
+          - unique
+          - not_null
+      - name: trainer_name
+        tests:
+          - not_null
+      - name: total_runs
+        tests:
+          - not_null
+
+  - name: fact_race_result
+    description: One row per horse per race.
+    columns:
+      - name: race_id
+        tests:
+          - not_null
+      - name: horse_id
+        tests:
+          - not_null
+      - name: finish_position
+        description: NULL for withdrawn horses.
+      - name: is_winner
+        tests:
+          - not_null
+      - name: is_placed
+        tests:
+          - not_null
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['race_id', 'horse_id']
+
+  - name: jockey_form_30d
+    description: Jockey form over the previous 30 days, strictly as-of.
+    columns:
+      - name: jockey_id
+        tests:
+          - not_null
+      - name: as_of_race_date
+        tests:
+          - not_null
+      - name: rides_30d
+        tests:
+          - not_null
+      - name: wins_30d
+        tests:
+          - not_null
+      - name: places_30d
+        tests:
+          - not_null
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['jockey_id', 'as_of_race_date']
+
+  - name: horse_form
+    description: Horse recent form, strictly as-of; last_5_positions most recent first.
+    columns:
+      - name: horse_id
+        tests:
+          - not_null
+      - name: as_of_race_date
+        tests:
+          - not_null
+      - name: runs_5
+        tests:
+          - not_null
+      - name: wins_5
+        tests:
+          - not_null
+      - name: places_5
+        tests:
+          - not_null
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['horse_id', 'as_of_race_date']
+
+  - name: race_summary
+    description: One row per race for the Metabase daily overview.
+    columns:
+      - name: race_id
+        tests:
+          - unique
+          - not_null
+      - name: race_date
+        tests:
+          - not_null
+      - name: runners
+        tests:
+          - not_null
+      - name: dividend_rows
+        tests:
+          - not_null
+
+  - name: trainer_form
+    description: Trainer season form, strictly as-of.
+    columns:
+      - name: trainer_id
+        tests: [not_null]
+      - name: as_of_race_date
+        tests: [not_null]
+      - name: runners_season
+        tests: [not_null]
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['trainer_id', 'as_of_race_date']
+
+  - name: draw_bias
+    description: Draw bias by venue, distance and draw, recent three seasons.
+    columns:
+      - name: venue
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['ST', 'HV']
+      - name: runners
+        tests: [not_null]
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['venue', 'distance_m', 'draw']
+
+  - name: odds_calibration
+    description: Win odds calibration bins from 2024-09-01.
+    columns:
+      - name: odds_bin
+        tests: [unique, not_null]
+      - name: runners
+        tests: [not_null]
+
+  - name: vet_return
+    description: First start after veterinary incident, two sources separate.
+    columns:
+      - name: source
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['race_day_record', 'vet_database']
+      - name: return_starts
+        tests: [not_null]
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['source', 'incident_category']

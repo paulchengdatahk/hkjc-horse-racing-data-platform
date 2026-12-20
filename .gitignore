@@ -1,0 +1,65 @@
+# ============================================================
+# HKJC project .gitignore
+# 用法：將呢個 file 改名做 .gitignore，擺喺 project 根目錄，
+#       先至 git add / git commit。
+# Usage: rename this file to .gitignore in the project root
+#        BEFORE your first git add / git commit.
+# ============================================================
+
+# --- Secrets: NEVER commit / 絕對唔好 commit ---
+.env
+*.env
+!.env.example
+
+# --- Data: HTML archive + Parquet, 太大又唔應該入 git ---
+# --- Data: HTML archive + Parquet, too big, never in git ---
+data/
+*.parquet
+*.zip
+
+# --- Logs / 日誌 ---
+logs/
+*.log
+
+# --- dbt build artefacts ---
+# dbt/target 同 dbt/logs 係每次 run 生成，唔使 commit。
+# dbt_packages：之前打包時包埋係為咗 offline 都行到；
+#   入 git 嘅建議係唔 commit，setup 嗰陣行 dbt deps 裝返
+#   （packages.yml 已經寫明要用咩 package）。
+#   如果你想完全 offline clone 完即行，可以刪走下面
+#   dbt/dbt_packages/ 嗰行，將佢 commit 埋。
+# dbt/target and dbt/logs are regenerated on every run.
+# dbt_packages was bundled in the zip for offline use;
+#   recommended: do NOT commit it, run `dbt deps` at setup
+#   (packages.yml declares what is needed).
+#   If you want a fully offline clone-and-run repo, delete
+#   the dbt/dbt_packages/ line below and commit it.
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+
+# --- Python ---
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# --- Airflow local state ---
+airflow.db
+*.pid
+duckdb
+progress_*.jsonl
+
+# --- Showcase additions ---
+node_modules/
+dashboard/dist/
+*.dump
+*.dump.sha256
+dbt/.user.yml

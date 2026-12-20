@@ -1,0 +1,15 @@
+# Extra Python deps for the Airflow image (on top of apache/airflow).
+# Versions match the official Airflow 2.9.3 constraints for Python 3.12
+# (constraints-2.9.3/constraints-3.12.txt) — pinning anything else
+# makes pip's resolver spin (seen: ResolutionTooDeep after 24 min).
+# dbt-postgres is NOT in the Airflow constraints, so it resolves freely
+# against them; 1.9.0 is the version proven with this project's dbt
+# models (staging + mart, dbt run PASS 14 / test PASS 76 on Postgres).
+psycopg2-binary==2.9.9
+pandas==2.1.4
+beautifulsoup4==4.12.3
+lxml==5.2.2
+requests==2.32.3
+pyarrow==16.1.0
+dbt-postgres==1.9.0
+apache-airflow-providers-postgres==5.11.2

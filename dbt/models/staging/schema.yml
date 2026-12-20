@@ -1,0 +1,159 @@
+version: 2
+
+models:
+  - name: stg_race
+    description: One row per race, typed, with racing_season. Cancelled races kept.
+    columns:
+      - name: race_id
+        tests:
+          - unique
+          - not_null
+      - name: race_date
+        tests:
+          - not_null
+      - name: venue
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['ST', 'HV']
+      - name: status
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['scheduled', 'completed', 'cancelled', 'unknown']
+      - name: racing_season
+        tests:
+          - not_null
+
+  - name: stg_race_result
+    description: One row per horse per race. Withdrawn horses kept; cancelled races excluded.
+    columns:
+      - name: race_id
+        tests:
+          - not_null
+      - name: horse_id
+        tests:
+          - not_null
+      - name: status
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['completed', 'withdrawn']
+      - name: finish_position
+        description: NULL for withdrawn horses; integer otherwise (dead heats keep the shared position).
+      - name: is_dead_heat
+        tests:
+          - not_null
+      - name: is_withdrawn
+        tests:
+          - not_null
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['race_id', 'horse_id']
+
+  - name: stg_sectional
+    description: One row per horse per race, sectional times in seconds.
+    columns:
+      - name: race_id
+        tests:
+          - not_null
+      - name: horse_id
+        tests:
+          - not_null
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['race_id', 'horse_id']
+
+  - name: stg_dividend
+    description: One row per race/pool/winning-combination. dividend_raw kept verbatim.
+    columns:
+      - name: race_id
+        tests:
+          - not_null
+      - name: pool
+        tests:
+          - not_null
+      - name: winning_combination
+        tests:
+          - not_null
+      - name: dividend_raw
+        tests:
+          - not_null
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['race_id', 'pool', 'winning_combination']
+
+  - name: stg_horse_info
+    description: One row per horse.
+    columns:
+      - name: horse_id
+        tests:
+          - unique
+          - not_null
+
+  - name: stg_cleaned_race_data
+    description: Joined cleaned race data (race_result + race + sectional + horse_info).
+    columns:
+      - name: race_id
+        tests:
+          - not_null
+      - name: horse_id
+        tests:
+          - not_null
+      - name: status
+        tests:
+          - accepted_values:
+              values: ['completed', 'withdrawn']
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['race_id', 'horse_id']
+
+  - name: stg_vet_record
+    description: Veterinary incidents as published before each captured meeting, categorised.
+    columns:
+      - name: race_id
+        tests:
+          - not_null
+      - name: horse_id
+        tests:
+          - not_null
+      - name: incident_date
+        tests:
+          - not_null
+      - name: venue
+        tests:
+          - accepted_values:
+              values: ['ST', 'HV']
+      - name: incident_category
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['lameness', 'bleeding', 'heart', 'surgery', 'fever',
+                       'barrier_behaviour', 'regulatory', 'injury', 'other']
+      - name: days_since_incident
+        description: Must be positive; incident_date < race_date enforced in raw DDL.
+
+  - name: stg_vet_database
+    description: Vet database snapshots, categorised. Current horses only, survivorship bias; separate from stg_vet_record.
+    columns:
+      - name: snapshot_date
+        tests:
+          - not_null
+      - name: horse_id
+        tests:
+          - not_null
+      - name: incident_date
+        tests:
+          - not_null
+      - name: detail_hash
+        tests:
+          - not_null
+      - name: incident_category
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['lameness', 'bleeding', 'heart', 'surgery', 'fever',
+                       'barrier_behaviour', 'regulatory', 'injury', 'other']
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: ['snapshot_date', 'horse_id', 'incident_date', 'detail_hash']
