@@ -196,7 +196,7 @@ cd hkjc-horse-racing-data-platform
 cp .env.demo.example .env
 ```
 
-Edit `.env` and replace every CHANGE_ME with your own passwords. Leave Discord and backup settings empty and they are skipped automatically.
+Edit `.env` and replace every CHANGE_ME with your own passwords. Two values need care: the password inside `HKJC_DSN` must be exactly the same as `PIPELINE_DB_PASSWORD`, and `AIRFLOW_FERNET_KEY` is not a password, it must be a generated Fernet key, for example the output of `openssl rand -base64 32 | tr '+/' '-_'`. Leave Discord and backup settings empty and they are skipped automatically.
 
 ```bash
 docker compose up -d --build
