@@ -58,6 +58,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+      PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD}
+      METABASE_DB_PASSWORD: ${METABASE_DB_PASSWORD}
+      METABASE_READER_PASSWORD: ${METABASE_READER_PASSWORD}
       TZ: Asia/Hong_Kong
     ports:
       - "127.0.0.1:${POSTGRES_PORT}:5432"
@@ -65,9 +69,12 @@ services:
       - pgdata:/var/lib/postgresql/data
       # First start only: create the warehouse schema, then the separate
       # airflow + metabase application databases.
+      - ./docker/initdb/000_roles.sh:/docker-entrypoint-initdb.d/000_roles.sh:ro
       - ./sql/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
       - ./docker/initdb/002_app_dbs.sql:/docker-entrypoint-initdb.d/002_app_dbs.sql:ro
       - ./sql/002_vet_record.sql:/docker-entrypoint-initdb.d/003_vet_record.sql:ro
+      - ./sql/003_vet_database.sql:/docker-entrypoint-initdb.d/004_vet_database.sql:ro
+      - ./docker/initdb/005_grants.sql:/docker-entrypoint-initdb.d/005_grants.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB} -p 5432"]
       interval: 5s
