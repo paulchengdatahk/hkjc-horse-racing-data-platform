@@ -93,6 +93,18 @@ services:
       retries: 12
     restart: unless-stopped
 
+  volume-init:
+    # One-shot root chown of named volumes: volumes nested under bind
+    # mounts start root-owned and block Airflow uid 50000 (CI evidence).
+    image: busybox:1.36
+    container_name: hkjc-volume-init
+    user: "0:0"
+    command: ["sh", "-c", "mkdir -p /vol/logs /vol/plugins /vol/data && chown -R 50000:0 /vol/logs /vol/plugins /vol/data"]
+    volumes:
+      - airflow_logs:/vol/logs
+      - airflow_plugins:/vol/plugins
+      - hkjc_data:/vol/data
+
   airflow-init:
     <<: *airflow-common
     container_name: hkjc-airflow-init
@@ -109,6 +121,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      volume-init:
+        condition: service_completed_successfully
 
   airflow-scheduler:
     <<: *airflow-common

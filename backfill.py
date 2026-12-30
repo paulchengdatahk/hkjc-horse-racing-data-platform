@@ -406,7 +406,7 @@ def has_whole_meeting_cancellation_evidence(text):
 def _append_progress(progress_path, day):
     import json as _json
 
-    path = Path(progress_path) if progress_path else ROOT / "progress_backfill.jsonl"
+    path = Path(progress_path) if progress_path else ROOT / "data" / "progress_backfill.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(_json.dumps(day, ensure_ascii=False, default=str) + "\n")

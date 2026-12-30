@@ -20,10 +20,15 @@ seed-paths: ["seeds"]
 macro-paths: ["macros"]
 snapshot-paths: ["snapshots"]
 
-target-path: "target"
+# Absolute /tmp write paths: the project dir is a bind mount owned by the
+# host user on Linux clones, so uid 50000 cannot write target/logs/packages
+# inside it (CI runs 3-4). Env vars do not cover packages-install-path.
+target-path: "/tmp/dbt-target"
+packages-install-path: "/tmp/dbt-packages"
+log-path: "/tmp/dbt-logs"
 clean-targets:
-  - "target"
-  - "dbt_packages"
+  - "/tmp/dbt-target"
+  - "/tmp/dbt-packages"
 
 models:
   hkjc:
