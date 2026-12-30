@@ -38,7 +38,7 @@ jobs:
       - name: Demo seed + dbt inside container
         run: |
           docker compose exec -T airflow-scheduler python /opt/airflow/hkjc/demo/seed_demo.py
-          docker compose exec -T airflow-scheduler bash -lc "cd /opt/airflow/dbt && dbt deps --profiles-dir /opt/airflow/dbt && dbt run --profiles-dir /opt/airflow/dbt && dbt test --profiles-dir /opt/airflow/dbt"
+          docker compose exec -T airflow-scheduler bash -lc "cd /opt/airflow/dbt && dbt deps --profiles-dir /opt/airflow/dbt && dbt run --profiles-dir /opt/airflow/dbt && dbt test --profiles-dir /opt/airflow/dbt && dbt run --profiles-dir /opt/airflow/dbt && dbt test --profiles-dir /opt/airflow/dbt"  # second run exercises incremental merge; first build is full load and cannot catch incremental truncation
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail=200

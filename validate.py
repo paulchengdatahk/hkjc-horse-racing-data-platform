@@ -40,7 +40,7 @@ Checks run on the dividend rows and the rest of raw.*:
  7. Race numbers are contiguous 1..max per day — a gap is NOT silently
     skipped. See cancelled-race handling below.
 
-Cancelled races (design, Tech Lead decision 2026-12-11):
+Cancelled races (design decision 2026-12-11):
  - A missing race number is reported as a GAP, never auto-filled.
  - To decide cancelled vs failed, the loader must re-check the source
    HTML for explicit cancellation evidence (page text containing

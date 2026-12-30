@@ -45,7 +45,7 @@ function Overview({go}){
  return <>
   <div className="kpis">
    <article><small>Race results</small><h2>171,905</h2><p>raw.race_result rows</p><span className="pill">Latest 2026-12-16</span></article>
-   <article><small>Races modelled</small><h2>13,711</h2><p>mart.race_summary</p><span className="pill">dbt tests 104/104</span></article>
+   <article><small>Races modelled</small><h2>13,711</h2><p>mart.race_summary</p><span className="pill">dbt tests 105/105</span></article>
    <article><small>Snapshot races</small><h2>500</h2><p>2026-04-29 to 2026-12-16</p><span className="pill">Fully filterable</span></article>
    <article><small>Pipeline</small><h2 className="healthy"><i/>Healthy</h2><p>Daily 23:30 HKT batch</p><span className="pill">Snapshot only</span></article>
   </div>
@@ -167,7 +167,7 @@ function Pipeline(){
    {['HKJC public pages','Python crawler · raw HTML retained','PostgreSQL raw tables','dbt staging → mart','Airflow DAG + Discord','Metabase + this snapshot'].map((s,i)=>
     <div key={s}><b>{i+1}</b><span>{s}</span></div>)}</div></Card>
   <Card title="Reliability evidence" badge="Verified"><div className="ops">
-   <div>dbt data tests<b>104/104 PASS</b></div><div>Incremental mart load<b>Idempotent re-run</b></div>
+   <div>dbt data tests<b>105/105 PASS</b></div><div>Incremental mart load<b>Idempotent re-run</b></div>
    <div>Nightly pg_dump + checksum<b>14-day local</b></div><div>GCS offsite copy<b>Create-only identity</b></div>
    <div>Restore drill<b>7 counts matched</b></div><div>Remote access<b>Tailscale + SSH key only</b></div></div></Card>
  </div>
@@ -205,7 +205,7 @@ export default function App(){
   </aside>
   <main>
    <header><div><h1>{title[2]} <span className="zh">{title[1]}</span></h1><p>Hong Kong racing data platform · dbt mart snapshot</p></div>
-   <div className="status"><i/>104/104 dbt tests</div></header>
+   <div className="status"><i/>105/105 dbt tests</div></header>
    {page==='overview'&&<Overview go={setPage}/>}
    {page==='races'&&<Races/>}
    {page==='horses'&&<People kind="horses"/>}

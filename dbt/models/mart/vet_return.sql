@@ -1,7 +1,7 @@
 {{
     config(
         materialized='table',
-        description="First start after a veterinary incident, two indicators kept separate: race-day vet records (forward-only, clean definition) and official vet database snapshots (larger sample, survivorship bias, current horses only). Regulatory rows excluded. Control is completed runners in the same period with no incident record in the same source."
+        description="First start after a veterinary incident, two indicators kept separate: race-day vet records (forward-only, clean definition) and official vet database snapshots (larger sample, survivorship bias, current horses only). Regulatory rows excluded. No control group; incident horses only."
     )
 }}
 with fact as (

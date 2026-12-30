@@ -1,8 +1,7 @@
 """Reload the Postgres DB from HTML already on disk.
 
-Use after a VM replacement wipes the Postgres cluster (the DB lives in
-/var/lib/postgresql, which does NOT survive a VM reset; the HTML in
-data/raw_html/ DOES survive, in ~/workspace). No HTTP requests are made.
+Use to rebuild the database from retained HTML after a database loss.
+No HTTP requests are made.
 
 Walks data/raw_html/{calendar,racing_result,sectional_result,dividend,
 horse_info} and loads every file with the load_* upserts from

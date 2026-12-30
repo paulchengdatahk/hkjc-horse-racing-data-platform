@@ -7,7 +7,7 @@ no Docker Postgres yet, so local testing must not need a database at all:
     -> only then load into Postgres (reload_from_disk.py) -> validate.py
 
 Usage (Windows, after `pip install -r requirements.txt`):
-    python parse_to_parquet.py --data-dir C:\\hkjc\\data\\raw_html --out-dir C:\\hkjc\\out
+    python parse_to_parquet.py --data-dir data/raw_html --out-dir data/exports
     python parse_to_parquet.py --data-dir data/raw_html --out-dir data/parquet_out
 
 File parsing runs in parallel (multiprocessing.Pool, --workers defaults

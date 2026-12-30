@@ -14,7 +14,7 @@ For each race day from the calendar:
      (load_* from load_samples.py), recording ops.raw_html_manifest
      and ops.ingestion_state per day.
 
-Cancelled-race handling (Tech Lead decision 2026-12-11):
+Cancelled-race handling (design decision 2026-12-11):
   A missing race number is a GAP, never silently skipped.
   Only if the race's LocalResults HTML contains explicit cancellation
   evidence (page text containing '取消') is raw.race written with

@@ -78,7 +78,7 @@ Task dependencies and trigger rules, spelled out because this is easy to misread
 - The veterinary branches are independent of the race-results branch. Their failure does not block race processing, but is still reported through the task failure callback. It never disappears silently
 - Four states, kept distinct: a task has finished (completed, success or failure), a task succeeded, the whole DAG succeeded, and a notification fired. `all_done` guarantees only the first; it never repackages failure as success
 - Notifications are callbacks, not tasks: every task carries an `on_failure_callback`, and the DAG carries an `on_success_callback`, both posting to Discord. Because notification is not a task, there is no "successful notification task" that could mask an upstream failure
-- DAG run status is determined by leaf tasks. Here the leaves are `dbt_test`, `capture_vet_records` and `capture_vet_database`. If a veterinary branch fails, that leaf task is marked failed, the DAG run is not counted as fully successful, and the failure callback reports which step broke. Failure is never hidden by a trigger rule; it simply does not block the other branches
+- DAG run status is determined by leaf tasks. Here the leaves are `dbt_test`, `capture_vet_records` and `capture_vet_database`. If a veterinary branch fails, that leaf task is marked failed, the DAG run is not counted as fully successful, and the failure callback reports which step broke. One exception: `update_calendar` is not a leaf, so if it fails but downstream tasks succeed on existing calendar data, the DAG run can still succeed; the task failure callback still fires
 
 ## 5. Crawler & Raw Data Design
 
@@ -196,7 +196,7 @@ In plain terms: what is not done yet, and what is deliberately not done, are two
 
 In plain terms: follow these steps and your own machine can run the whole flow once, using synthetic fake data. No real data needed.
 
-The showcase includes synthetic demo data (36 race days, 288 races, 3,456 results, all invented names), enough to exercise the modelling flow without real data. **These steps are pending clean-environment verification; a one-command success is not guaranteed until that test is done.**
+The showcase includes synthetic demo data (36 race days, 288 races, 3,456 results, all invented names), enough to exercise the modelling flow without real data. CI verifies these steps on a clean Linux runner on every push (see badge above).
 
 ```bash
 git clone https://github.com/paulchengdatahk/hkjc-horse-racing-data-platform.git
@@ -236,27 +236,27 @@ To load one historical racing season's race results without sectional, dividend,
 
 ```bash
 docker compose exec airflow-scheduler \
-  python /opt/airflow/hkjc/backfill.py --season 2018-2019 --results-only
+  python /opt/airflow/hkjc/backfill.py --season 2009-2010 --results-only
 ```
 
 A season means 1 September of the first year through 31 July of the second year, inclusive; the two years must be consecutive. The command discovers race days from the monthly calendars, then loads only `raw.racing_calendar`, `raw.race` and `raw.race_result`. Completion for this narrower scope is stored in `ops.ingestion_state.results_status`; the full-pipeline `status` remains `partial` until sectional and dividend data are also loaded, so results-only completion never masquerades as full completion.
 
 Validation is fail-loud and transactional per race day: horse IDs and horse/jockey/trainer names are required for completed runners, duplicate `(race_id, horse_id)` keys reject the day, and parsed runner counts are reconciled against the database before commit. Historical jockey/trainer IDs may be NULL when HKJC no longer links a retired person's profile, but the name must still be present; ID-null counts are recorded per day. A calendar day with no result table is treated as cancelled only when the page contains explicit cancellation evidence. Absence alone leaves the day `partial` and resumable, never silently cancelled.
 
-Raw backfill and mart backfill are one operation. Incremental mart models normally merge only a rolling recent window, so historical raw rows stay out of the mart until the same window is merged explicitly. After loading September–December 2009 into raw into a warehouse whose mart does not yet contain later rows that depend on it, for example:
+Raw backfill and mart backfill are one operation. Incremental mart models normally merge only a rolling recent window, so historical raw rows stay out of the mart until the same window is merged explicitly. After loading the 2009-2010 season into raw into a warehouse whose mart does not yet contain later rows that depend on it, for example:
 
 ```bash
-cd dbt
-dbt run --select dim_race fact_race_result race_summary \
-  --vars '{"backfill_start": "2009-09-01", "backfill_end": "2009-12-31"}'
-dbt run --select horse_form jockey_form_30d trainer_form \
-  --vars '{"backfill_start": "2009-09-01", "backfill_end": "2010-07-31"}'
-dbt test
+docker compose exec airflow-scheduler bash -c "cd /opt/airflow/dbt && \
+  dbt run --select dim_race fact_race_result race_summary \
+    --vars '{\"backfill_start\": \"2009-09-01\", \"backfill_end\": \"2010-07-31\"}' && \
+  dbt run --select horse_form jockey_form_30d trainer_form \
+    --vars '{\"backfill_start\": \"2009-09-01\", \"backfill_end\": \"2010-07-31\"}' && \
+  dbt test"
 ```
 
 The form window extends to the end of that racing season (31 July 2010), not just past the raw window: trainer season-to-date counts and horse last-five-runs for every later date in the season depend on the backfilled runs, and horse form has no time bound at all. If you insert history before dates already in the mart, a bounded window that stops early leaves later form rows stale; extend the form window to the season end at minimum, and prefer `dbt run --full-refresh --select horse_form jockey_form_30d trainer_form` when in doubt. The two-month extension used in an earlier version of this guide was not sufficient in general. Both vars must be passed together as `YYYY-MM-DD` dates; a partial or reversed window fails at compile time rather than falling back silently. With no vars, daily incremental behaviour is unchanged, and re-running the same bounded window is idempotent. Table-materialised models (`dim_horse`, `dim_jockey`, `dim_trainer`, `draw_bias`, `odds_calibration`, `vet_return`) need no window, but the `--select` commands above do not run them; run a plain `dbt run` afterwards to rebuild them. This is tested behaviour, not a claim that every historical HKJC layout is bug-free; reconcile each month before trusting a full season.
 
-> Warning: `docker compose down -v` permanently deletes the demo database volume. Run it only when you intend to start from zero.
+> Warning: `docker compose down -v` permanently deletes all named volumes: the database, retained raw HTML, exports and Airflow logs. Run it only when you intend to start from zero.
 
 ---
 

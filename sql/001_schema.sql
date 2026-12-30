@@ -1,11 +1,9 @@
 -- HKJC local warehouse DDL — Postgres 16
--- Source: ~/workspace/your_files/hkjc_schema_phase0.md §4 (approved 2026-12-11)
+-- Schema design approved 2026-12-11
 -- race_id = YYYY-MM-DD-VENUE-RACENO, e.g. 2026-12-09-HV-1
 -- jockey_id / trainer_id are HKJC link codes (e.g. AVB, CCW), NOT Chinese names.
 -- All loads are ON CONFLICT upserts; nothing in this schema is append-only.
--- NOTE: this DDL is the durable deliverable. A Postgres cluster installed
--- under /var/lib/postgresql on this VM will NOT survive a VM replacement;
--- re-run this file against a fresh Postgres 16 to recreate the database.
+-- Re-run this file against a fresh Postgres 16 to recreate the database.
 
 CREATE SCHEMA IF NOT EXISTS ops;
 CREATE SCHEMA IF NOT EXISTS raw;

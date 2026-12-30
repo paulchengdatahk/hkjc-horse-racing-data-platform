@@ -19,7 +19,7 @@
 
 ## Restore drill (safe, does not touch production)
 1. Mac: gcloud storage cp gs://${BACKUP_BUCKET}/hkjc_YYYYMMDD.dump ./
-2. Mac: scp dump to production@lenovo-hkjc:/tmp/
+2. Mac: scp dump to <user>@<production-host>:/tmp/
 3. Lenovo: sha256sum the dump, compare with .sha256 sidecar.
 4. Lenovo: CREATE DATABASE hkjc_restore_test;
 5. pg_restore -U postgres -d hkjc_restore_test --no-owner < dump
