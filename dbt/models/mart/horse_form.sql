@@ -20,7 +20,7 @@ with runs as (
     {% if is_incremental() %}
         and horse_id in (
             select distinct horse_id from {{ ref('stg_race_result') }}
-            where race_date >= (select max(as_of_race_date) - interval '7 days' from {{ this }})
+            where {{ incremental_date_filter('race_date', max_column='as_of_race_date') }}
         )
     {% endif %}
 ),
@@ -137,5 +137,5 @@ inner join form as f
     on f.horse_id = d.horse_id
     and f.as_of_race_date = d.as_of_race_date
 {% if is_incremental() %}
-where d.as_of_race_date >= (select max(as_of_race_date) - interval '7 days' from {{ this }})
+where {{ incremental_date_filter('d.as_of_race_date', max_column='as_of_race_date') }}
 {% endif %}

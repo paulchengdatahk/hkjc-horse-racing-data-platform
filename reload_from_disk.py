@@ -24,7 +24,9 @@ from pathlib import Path
 import psycopg2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from backfill import insert_race_placeholder, record_special_days  # noqa: E402
+from backfill import (  # noqa: E402
+    ensure_results_only_schema, insert_race_placeholder, record_special_days,
+)
 from load_samples import (  # noqa: E402
     DEFAULT_DSN, TABLES, counts, load_calendar, load_dividend,
     load_horse_info, load_racing_result, load_sectional, manifest_id,
@@ -41,9 +43,11 @@ def main():
     args = ap.parse_args()
     conn = psycopg2.connect(args.dsn)
     try:
+        ensure_results_only_schema(conn)
         with conn.cursor() as cur:
             if args.ddl:
                 cur.execute((ROOT / "sql" / "001_schema.sql").read_text())
+                cur.execute((ROOT / "sql" / "004_results_only_backfill.sql").read_text())
             n = {"calendar": 0, "race": 0, "result": 0, "sectional": 0, "dividend": 0, "horse_info": 0}
             for p in sorted((DATA / "calendar").glob("*.html")):
                 n["calendar"] += load_calendar(cur, p)
@@ -80,7 +84,11 @@ def main():
             cur.execute(
                 """INSERT INTO ops.ingestion_state
                        (race_date, venue, expected_races, completed_races, cancelled_races,
-                        missing_races, racing_result_races, sectional_done, dividend_done, status, last_error)
+                        missing_races, racing_result_races, sectional_done, dividend_done, status, last_error,
+                        results_status, results_expected_races, results_completed_races,
+                        results_cancelled_races, results_missing_races, results_result_rows,
+                        results_jockey_id_null_rows, results_trainer_id_null_rows,
+                        results_last_error, results_updated_at)
                    SELECT r.race_date, r.venue,
                           (SELECT max(race_no) FROM raw.race r2 WHERE r2.race_date=r.race_date AND r2.venue=r.venue),
                           count(DISTINCT CASE WHEN r.status='completed' THEN r.race_id END),
@@ -93,8 +101,24 @@ def main():
                                 AND EXISTS (SELECT 1 FROM raw.dividend d WHERE d.race_date=r.race_date)
                                THEN 'complete' ELSE 'partial' END,
                           CASE WHEN NOT EXISTS (SELECT 1 FROM raw.sectional_result s WHERE s.race_date=r.race_date)
-                               THEN 'sectional missing (rebuilt from disk)' END
-                   FROM raw.race r GROUP BY r.race_date, r.venue
+                               THEN 'sectional missing (rebuilt from disk)' END,
+                          CASE WHEN count(DISTINCT CASE WHEN r.status='unknown' THEN r.race_id END) = 0
+                                AND count(DISTINCT CASE WHEN r.status IN ('completed','cancelled') THEN r.race_id END)
+                                    = (SELECT max(race_no) FROM raw.race r2 WHERE r2.race_date=r.race_date AND r2.venue=r.venue)
+                               THEN 'complete' ELSE 'partial' END,
+                          (SELECT max(race_no) FROM raw.race r2 WHERE r2.race_date=r.race_date AND r2.venue=r.venue),
+                          count(DISTINCT CASE WHEN r.status='completed' THEN r.race_id END),
+                          count(DISTINCT CASE WHEN r.status='cancelled' THEN r.race_id END),
+                          count(DISTINCT CASE WHEN r.status='unknown' THEN r.race_id END),
+                          count(rr.horse_id),
+                          count(*) FILTER (WHERE rr.jockey_id IS NULL),
+                          count(*) FILTER (WHERE rr.trainer_id IS NULL),
+                          CASE WHEN count(DISTINCT CASE WHEN r.status='unknown' THEN r.race_id END) > 0
+                               THEN 'unknown races rebuilt from disk; cancellation unverified' END,
+                          now()
+                   FROM raw.race r
+                   LEFT JOIN raw.race_result rr ON rr.race_id = r.race_id
+                   GROUP BY r.race_date, r.venue
                    ON CONFLICT (race_date, venue) DO UPDATE
                      SET expected_races = EXCLUDED.expected_races,
                          completed_races = EXCLUDED.completed_races,
@@ -104,6 +128,16 @@ def main():
                          dividend_done = EXCLUDED.dividend_done,
                          status = EXCLUDED.status,
                          last_error = EXCLUDED.last_error,
+                         results_status = EXCLUDED.results_status,
+                         results_expected_races = EXCLUDED.results_expected_races,
+                         results_completed_races = EXCLUDED.results_completed_races,
+                         results_cancelled_races = EXCLUDED.results_cancelled_races,
+                         results_missing_races = EXCLUDED.results_missing_races,
+                         results_result_rows = EXCLUDED.results_result_rows,
+                         results_jockey_id_null_rows = EXCLUDED.results_jockey_id_null_rows,
+                         results_trainer_id_null_rows = EXCLUDED.results_trainer_id_null_rows,
+                         results_last_error = EXCLUDED.results_last_error,
+                         results_updated_at = now(),
                          updated_at = now()""")
             # Days with only sectional/dividend on disk but no race rows
             # (should not happen) are left for backfill to discover.

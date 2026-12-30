@@ -167,14 +167,24 @@ The React snapshot dashboard has ten pages with truly linked filters. Its data i
 
 One honest finding from odds calibration: across the seven odds bands, observed win rates were below the corresponding un-normalized implied probabilities, consistent with the expected effect of pari-mutuel takeout. That comparison alone does not prove the entire gap is caused by takeout, and no systematic market inefficiency was identified in this analysis. This project does not provide betting advice.
 
+## Findings from the data
+
+Three findings from the modelled questions, each with its limit stated.
+
+**No odds band beats its market price.** From September 2024, across 24,652 runners, actual win rate sits below un-normalised implied probability in all seven bands, for example 52.9 percent against 64.1 percent for odds under 2. The relative gap is widest at the longest odds: the 50-plus band won 0.72 percent against 1.21 percent implied, a ratio of 0.60, compared with 0.89 for the 2 to 3 band. Limit: implied probability is not normalised race by race, so this shows no naive value and a longshot pattern, not a full calibration test.
+
+**Inner draws win more at the main sprint distances.** Over the last three seasons at Sha Tin over 1200 metres, draws 1 to 4 won 10.9 percent (196 from 1,796 runners) against 6.4 percent for draws 9 and wider (126 from 1,968). Happy Valley over 1200 metres shows a similar gap, 10.9 percent against 5.8 percent. Limit: these are raw rates, not adjusted for field size or horse quality. Outer draws only occur in larger fields, so the raw gap overstates the pure draw effect.
+
+**First start back varies sharply by incident type.** Injury returns won least in both sources, 2.3 percent (1 from 44) and 4.2 percent (5 from 119). Bleeding returns won 5.3 and 6.2 percent, while lameness and surgery returns won around 8 percent in both sources. Limit: no matched control group and no market expectation yet, sample sizes are small, and the two sources may overlap. This describes the incident groups only and does not prove the incident caused the rate.
+
 ## 12. Limitations & Future Improvements
 
 In plain terms: what is not done yet, and what is deliberately not done, are two different lists. Both are here.
 
-- Historical backfill is half-supported: the current 2026 page layout is reliable; older seasons need a season parameter and an old-layout parser pilot
+- Historical results-only backfill is supported by season, but it is not a full historical pipeline: sectional, dividend, horse-info and veterinary data are skipped in that mode, and older page layouts still need month-by-month reconciliation
 - Veterinary return has no control group yet; `trainer_form` queries must take each trainer's latest row, and the formal fix is an all-trainers × every-race-date snapshot
 - Venue suitability and dividend structure are not modelled, ad hoc SQL only
-- Validator ID-null checks, parser fixtures, dead man's switch and reboot-recovery testing are not yet done
+- Dead man's switch and reboot-recovery testing are not yet done
 - Data collection terms are not fully resolved and no official permission is claimed; the project is for learning only, not a commercial service
 - No streaming, no cloud compute, no enterprise multi-environment setup. These are deliberate scope decisions for this workload, not unfinished work
 
@@ -196,7 +206,7 @@ cd hkjc-horse-racing-data-platform
 cp .env.demo.example .env
 ```
 
-Edit `.env` and replace every CHANGE_ME with your own passwords. Two values need care: the password inside `HKJC_DSN` must be exactly the same as `PIPELINE_DB_PASSWORD`, and `AIRFLOW_FERNET_KEY` is not a password, it must be a generated Fernet key, for example the output of `openssl rand -base64 32 | tr '+/' '-_'`. Leave Discord and backup settings empty and they are skipped automatically.
+Edit `.env` and replace every CHANGE_ME with your own passwords. Leave Discord and backup settings empty and they are skipped automatically.
 
 ```bash
 docker compose up -d --build
@@ -214,6 +224,32 @@ docker compose exec airflow-scheduler \
 
 Interfaces: Airflow at http://127.0.0.1:8080, Metabase at http://127.0.0.1:3000, and React via `cd dashboard && npm install && npm run dev`, then http://127.0.0.1:5173. The React dashboard is a bundled snapshot and does not connect to the demo database.
 
+### Historical results-only backfill
+
+To load one historical racing season's race results without sectional, dividend, horse-info or veterinary pages:
+
+```bash
+HKJC_DSN=postgresql://user:password@localhost:5432/hkjc \
+  python backfill.py --season 2018-2019 --results-only
+```
+
+A season means 1 September of the first year through 31 July of the second year, inclusive; the two years must be consecutive. The command discovers race days from the monthly calendars, then loads only `raw.racing_calendar`, `raw.race` and `raw.race_result`. Completion for this narrower scope is stored in `ops.ingestion_state.results_status`; the full-pipeline `status` remains `partial` until sectional and dividend data are also loaded, so results-only completion never masquerades as full completion.
+
+Validation is fail-loud and transactional per race day: horse IDs and horse/jockey/trainer names are required for completed runners, duplicate `(race_id, horse_id)` keys reject the day, and parsed runner counts are reconciled against the database before commit. Historical jockey/trainer IDs may be NULL when HKJC no longer links a retired person's profile, but the name must still be present; ID-null counts are recorded per day. A calendar day with no result table is treated as cancelled only when the page contains explicit cancellation evidence. Absence alone leaves the day `partial` and resumable, never silently cancelled.
+
+Raw backfill and mart backfill are one operation. Incremental mart models normally merge only a rolling recent window, so historical raw rows stay out of the mart until the same window is merged explicitly — no full refresh needed. After loading September–December 2009 into raw, for example:
+
+```bash
+cd dbt
+dbt run --select dim_race fact_race_result race_summary \
+  --vars '{"backfill_start": "2009-09-01", "backfill_end": "2009-12-31"}'
+dbt run --select horse_form jockey_form_30d trainer_form \
+  --vars '{"backfill_start": "2009-09-01", "backfill_end": "2010-02-28"}'
+dbt test
+```
+
+The form models extend two months past the raw window because their as-of calculations for early 2010 depend on late-2009 runs. Both vars must be passed together as `YYYY-MM-DD` dates; a partial or reversed window fails at compile time rather than falling back silently. With no vars, daily incremental behaviour is unchanged, and re-running the same bounded window is idempotent. Table-materialised models (`dim_horse`, `dim_jockey`, `dim_trainer`, `draw_bias`, `odds_calibration`, `vet_return`) rebuild on every run and need no window. This is tested behaviour, not a claim that every historical HKJC layout is bug-free; reconcile each month before trusting a full season.
+
 > Warning: `docker compose down -v` permanently deletes the demo database volume. Run it only when you intend to start from zero.
 
 ---
@@ -224,4 +260,4 @@ A personal learning and portfolio project. Data comes from public web pages and 
 
 ## Author
 
-Paul Cheng, Hong Kong data analyst / analytics engineer. This project is the record of starting from business questions, designing the specifications and verification standards myself, and building, step by step, a system that runs for real.
+Paul Cheng, Hong Kong data analyst. This project is the record of starting from business questions, designing the specifications and verification standards myself, and building, step by step, a system that runs for real.

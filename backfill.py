@@ -1,4 +1,4 @@
-"""Backfill HKJC race results for a date range (pilot: January 2024).
+"""Backfill HKJC race results for a date range or a racing season.
 
 For each race day from the calendar:
   1. Download race 1, count rt_N images on its racecard nav to get the
@@ -34,9 +34,20 @@ Resume / idempotency: an HTML file already on disk is reused (no new
 HTTP request) and re-parsed/re-loaded; all loads are upserts, so
 re-running a day must not change row counts.
 
+Results-only historical mode:
+    python backfill.py --season 2018-2019 --results-only [--dsn ...]
+
+A season is 1 September of the first year through 31 July of the
+second year, inclusive.  Results-only mode loads calendar discovery,
+raw.race and raw.race_result only; it skips sectional, dividend,
+horse_info and veterinary capture.  Its completion is recorded in
+ops.ingestion_state.results_status, separately from the full-pipeline
+status, so it can never masquerade as a full complete day.
+
 Usage:
     python backfill.py --start 2024-01-01 --end 2024-01-31 [--dsn ...]
     python backfill.py --start 2024-01-01 --end 2024-01-01   # one day, twice = idempotency proof
+    python backfill.py --season 2018-2019 --results-only
 """
 import argparse
 import hashlib
@@ -53,12 +64,13 @@ from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hkjc_download import (  # noqa: E402
-    HEADERS, TIMEOUT, build_url, dest_path, download, record_manifest,
+    HEADERS, TIMEOUT, build_url, dest_path, download, manifest_file_path,
+    record_manifest,
 )
 from hkjc_parse import parse_calendar  # noqa: E402
 from load_samples import (  # noqa: E402
-    DEFAULT_DSN, load_calendar, load_dividend, load_racing_result,
-    load_sectional, manifest_id,
+    DEFAULT_DSN, ValidationError, load_calendar, load_dividend,
+    load_racing_result, load_sectional, manifest_id,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -70,6 +82,71 @@ MAX_RACE_NO_PROBE = 14
 COOLDOWN_EVERY = 25
 COOLDOWN_SECONDS = 60
 _download_count = 0
+
+
+def parse_season(value):
+    """Parse ``YYYY-YYYY`` into (1 Sep first year, 31 Jul second year).
+
+    The years must be consecutive.  Anything else is rejected before a
+    database connection or download is attempted.
+    """
+    match = re.fullmatch(r"(\d{4})-(\d{4})", str(value or "").strip())
+    if not match:
+        raise ValueError("season must use YYYY-YYYY format, e.g. 2018-2019")
+    first_year, second_year = (int(part) for part in match.groups())
+    if second_year != first_year + 1:
+        raise ValueError(
+            f"season years must be consecutive, got {first_year}-{second_year}"
+        )
+    return date(first_year, 9, 1), date(second_year, 7, 31)
+
+
+def resolve_date_range(start_value=None, end_value=None, season_value=None):
+    """Resolve CLI date arguments to an inclusive ``(start, end)`` pair."""
+    if season_value:
+        if start_value or end_value:
+            raise ValueError("--season cannot be combined with --start/--end")
+        return parse_season(season_value)
+    if not start_value or not end_value:
+        raise ValueError("provide either --season YYYY-YYYY or both --start and --end")
+    start = date.fromisoformat(start_value)
+    end = date.fromisoformat(end_value)
+    if end < start:
+        raise ValueError(f"--end {end} is before --start {start}")
+    return start, end
+
+
+# Cancellation requires explicit evidence in the page text.  A missing
+# result table, a missing file or a calendar entry with no results is
+# never enough on its own: those stay partial/failed and resumable.
+_CANCELLATION_PATTERNS = (
+    re.compile(r"(賽事|賽馬日|賽馬|會議|meeting|race meeting).{0,30}(取消|cancelled|canceled)",
+               re.IGNORECASE | re.DOTALL),
+    re.compile(r"(取消|cancelled|canceled).{0,30}(賽事|賽馬日|賽馬|會議|meeting|race meeting)",
+               re.IGNORECASE | re.DOTALL),
+    re.compile(r"第\s*\d+\s*場.{0,30}取消", re.DOTALL),
+)
+
+
+def has_explicit_cancellation_evidence(text):
+    """True only when page text explicitly ties cancellation to racing."""
+    if not text:
+        return False
+    # Strip tags/scripts so navigation boilerplate cannot manufacture
+    # evidence by putting unrelated words near each other.
+    visible = BeautifulSoup(text, "lxml").get_text(" ", strip=True)
+    return any(pattern.search(visible) for pattern in _CANCELLATION_PATTERNS)
+
+
+def ensure_results_only_schema(conn):
+    """Apply the idempotent results-state migration when present."""
+    migration = ROOT / "sql" / "004_results_only_backfill.sql"
+    if not migration.exists():
+        return False
+    with conn.cursor() as cur:
+        cur.execute(migration.read_text(encoding="utf-8"))
+    conn.commit()
+    return True
 
 
 def playwright_download(url, dest):
@@ -99,7 +176,8 @@ def playwright_download(url, dest):
 
 
 def get_or_download(session, source_type, dest, url, conn, race_date=None,
-                    race_no=None, venue=None):
+                    race_no=None, venue=None, sleep_seconds=None,
+                    commit_manifest=False):
     """Download unless the file already exists on disk (resume).
 
     Returns (html_id, was_downloaded, used_playwright).
@@ -108,7 +186,7 @@ def get_or_download(session, source_type, dest, url, conn, race_date=None,
     """
     if dest.exists() and dest.stat().st_size > 0:
         manifest = {
-            "file_path": str(dest.relative_to(ROOT)),
+            "file_path": manifest_file_path(dest),
             "source_url": url,
             "sha256": hashlib.sha256(dest.read_bytes()).hexdigest(),
             "http_status": None,
@@ -116,7 +194,8 @@ def get_or_download(session, source_type, dest, url, conn, race_date=None,
             "downloaded_at": datetime.now().isoformat(),
         }
         html_id = record_manifest(conn, source_type, manifest,
-                                  race_date=race_date, race_no=race_no, venue=venue)
+                                  race_date=race_date, race_no=race_no, venue=venue,
+                                  commit=commit_manifest)
         return html_id, False, False
     try:
         manifest = download(url, dest, session=session)
@@ -124,7 +203,7 @@ def get_or_download(session, source_type, dest, url, conn, race_date=None,
         # requests failed 3x — Playwright fallback, once.
         if playwright_download(url, dest):
             manifest = {
-                "file_path": str(dest.relative_to(ROOT)),
+                "file_path": manifest_file_path(dest),
                 "source_url": url,
                 "sha256": hashlib.sha256(dest.read_bytes()).hexdigest(),
                 "http_status": 200,
@@ -132,16 +211,18 @@ def get_or_download(session, source_type, dest, url, conn, race_date=None,
                 "downloaded_at": datetime.now().isoformat(),
             }
             html_id = record_manifest(conn, source_type, manifest,
-                                      race_date=race_date, race_no=race_no, venue=venue)
-            time.sleep(SLEEP_SECONDS)
+                                      race_date=race_date, race_no=race_no, venue=venue,
+                                      commit=commit_manifest)
+            time.sleep(SLEEP_SECONDS if sleep_seconds is None else sleep_seconds)
             return html_id, True, True
         raise
     html_id = record_manifest(conn, source_type, manifest,
-                              race_date=race_date, race_no=race_no, venue=venue)
-    time.sleep(SLEEP_SECONDS)
+                              race_date=race_date, race_no=race_no, venue=venue,
+                              commit=commit_manifest)
+    time.sleep(SLEEP_SECONDS if sleep_seconds is None else sleep_seconds)
     global _download_count
     _download_count += 1
-    if _download_count % COOLDOWN_EVERY == 0:
+    if _download_count % COOLDOWN_EVERY == 0 and sleep_seconds != 0:
         time.sleep(COOLDOWN_SECONDS)
     return html_id, True, False
 
@@ -196,13 +277,49 @@ def day_counts(cur, race_date, venue):
 
 
 def update_ingestion_state(cur, race_date, venue, expected, completed, cancelled,
-                           missing, sectional_done, dividend_done, status, last_error):
+                           missing, sectional_done, dividend_done, status, last_error,
+                           results_status=None, results_expected=None,
+                           results_completed=None, results_cancelled=None,
+                           results_missing=None, results_result_rows=0,
+                           results_jockey_id_null_rows=0,
+                           results_trainer_id_null_rows=0,
+                           results_last_error=None):
+    """Upsert full-pipeline and results-only state without conflating them.
+
+    When results_* arguments are omitted they mirror the race-result
+    portion of a full run.  A full ``complete`` therefore also proves
+    results complete, while a results-only complete leaves ``status``
+    partial until sectional and dividend have also been loaded.
+    """
+    if results_status is None:
+        if status == "complete":
+            results_status = "complete"
+        elif status == "cancelled_meeting":
+            results_status = "cancelled_meeting"
+        elif completed or cancelled:
+            results_status = "partial"
+        else:
+            results_status = status
+    if results_expected is None:
+        results_expected = expected
+    if results_completed is None:
+        results_completed = completed
+    if results_cancelled is None:
+        results_cancelled = cancelled
+    if results_missing is None:
+        results_missing = missing
+    if results_last_error is None:
+        results_last_error = last_error
     cur.execute(
         """INSERT INTO ops.ingestion_state
                (race_date, venue, expected_races, completed_races, cancelled_races,
                 missing_races, racing_result_races, sectional_done, dividend_done,
-                status, last_error)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                status, last_error,
+                results_status, results_expected_races, results_completed_races,
+                results_cancelled_races, results_missing_races, results_result_rows,
+                results_jockey_id_null_rows, results_trainer_id_null_rows,
+                results_last_error, results_updated_at)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now())
            ON CONFLICT (race_date, venue) DO UPDATE
              SET expected_races = EXCLUDED.expected_races,
                  completed_races = EXCLUDED.completed_races,
@@ -213,9 +330,22 @@ def update_ingestion_state(cur, race_date, venue, expected, completed, cancelled
                  dividend_done = EXCLUDED.dividend_done,
                  status = EXCLUDED.status,
                  last_error = EXCLUDED.last_error,
+                 results_status = EXCLUDED.results_status,
+                 results_expected_races = EXCLUDED.results_expected_races,
+                 results_completed_races = EXCLUDED.results_completed_races,
+                 results_cancelled_races = EXCLUDED.results_cancelled_races,
+                 results_missing_races = EXCLUDED.results_missing_races,
+                 results_result_rows = EXCLUDED.results_result_rows,
+                 results_jockey_id_null_rows = EXCLUDED.results_jockey_id_null_rows,
+                 results_trainer_id_null_rows = EXCLUDED.results_trainer_id_null_rows,
+                 results_last_error = EXCLUDED.results_last_error,
+                 results_updated_at = now(),
                  updated_at = now()""",
         (race_date, venue, expected, completed, cancelled, missing, completed,
-         sectional_done, dividend_done, status, last_error),
+         sectional_done, dividend_done, status, last_error,
+         results_status, results_expected, results_completed, results_cancelled,
+         results_missing, results_result_rows, results_jockey_id_null_rows,
+         results_trainer_id_null_rows, results_last_error),
     )
 
 
@@ -228,180 +358,459 @@ def log_run(cur, run_date, step, status, rows, started, error=None):
     )
 
 
-def run_day(conn, session, race_date, venue, report):
-    """Download + parse + load one race day. Returns a per-day dict."""
+def _existing_ingestion_state(cur, race_date, venue):
+    cur.execute(
+        """SELECT status, sectional_done, dividend_done, results_status
+           FROM ops.ingestion_state WHERE race_date=%s AND venue=%s""",
+        (race_date, venue),
+    )
+    row = cur.fetchone()
+    if not row:
+        return {"status": "pending", "sectional_done": False,
+                "dividend_done": False, "results_status": "pending"}
+    return {"status": row[0], "sectional_done": bool(row[1]),
+            "dividend_done": bool(row[2]), "results_status": row[3]}
+
+
+_WHOLE_MEETING_CANCELLATION_PATTERNS = (
+    re.compile(r"(賽馬日|是次賽事|全日賽事|整日賽事|race meeting|meeting)"
+               r".{0,30}(取消|cancelled|canceled)", re.IGNORECASE | re.DOTALL),
+    re.compile(r"(取消|cancelled|canceled).{0,30}"
+               r"(賽馬日|是次賽事|全日賽事|整日賽事|race meeting|meeting)",
+               re.IGNORECASE | re.DOTALL),
+)
+
+
+def has_whole_meeting_cancellation_evidence(text):
+    """True only for explicit whole-meeting cancellation wording."""
+    if not text:
+        return False
+    visible = BeautifulSoup(text, "lxml").get_text(" ", strip=True)
+    return any(p.search(visible) for p in _WHOLE_MEETING_CANCELLATION_PATTERNS)
+
+
+def _append_progress(progress_path, day):
+    import json as _json
+
+    path = Path(progress_path) if progress_path else ROOT / "progress_backfill.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(_json.dumps(day, ensure_ascii=False, default=str) + "\n")
+
+
+def run_day(conn, session, race_date, venue, report, results_only=False,
+            downloader=None, sleep_seconds=None, progress_path=None):
+    """Download + parse + load one race day in one DB transaction.
+
+    ``results_only=True`` loads calendar-discovered race results only.
+    It never downloads sectional, dividend, horse-info or veterinary
+    pages, and records completion in ``results_status`` while leaving
+    the full-pipeline ``status`` partial until those other parts load.
+
+    Validation failures roll back the whole day, then a separate
+    transaction records the failure in ingestion_state/run_log so the
+    day remains resumable and the error is not hidden.
+    """
+    if isinstance(race_date, str):
+        race_date = date.fromisoformat(race_date)
     d = race_date.isoformat()
     started = datetime.now()
+    fetch = downloader or get_or_download
     day = {"date": d, "venue": venue, "expected": None, "method": None,
            "completed": 0, "cancelled": 0, "missing": [], "result_rows": 0,
            "sectional_rows": 0, "dividend_rows": 0, "status": "failed",
-           "error": None, "downloads": 0, "playwright_uses": 0}
+           "results_status": "failed", "results_only": bool(results_only),
+           "jockey_id_null_rows": 0, "trainer_id_null_rows": 0,
+           "horse_id_null_rows": 0, "error": None, "downloads": 0,
+           "playwright_uses": 0}
+
+    def fetch_page(source_type, dest, url, race_no=None):
+        _html_id, downloaded, playwright = fetch(
+            session, source_type, dest, url, conn,
+            race_date=d, race_no=race_no, venue=venue,
+            sleep_seconds=sleep_seconds, commit_manifest=False,
+        )
+        day["downloads"] += int(bool(downloaded))
+        day["playwright_uses"] += int(bool(playwright))
+        return _html_id
+
     try:
         with conn.cursor() as cur:
-            # --- race 1 first: expected count via rt_N images ---
+            existing = _existing_ingestion_state(cur, d, venue)
+            sectional_done = existing["sectional_done"]
+            dividend_done = existing["dividend_done"]
+
             url1 = build_url("racing_result", date=d, venue=venue, race_no=1)
             dest1 = dest_path("racing_result", date=d, venue=venue, race_no=1)
             try:
-                _, dl, _pw = get_or_download(session, "racing_result", dest1, url1, conn,
-                                        race_date=d, race_no=1, venue=venue)
-                day["downloads"] += int(dl); day["playwright_uses"] += int(_pw)
+                fetch_page("racing_result", dest1, url1, race_no=1)
             except RuntimeError as exc:
                 day["error"] = f"race 1 download failed: {exc}"
-                update_ingestion_state(cur, d, venue, None, 0, 0, 0, False, False,
-                                       "failed", day["error"])
+                day["status"] = existing["status"] if existing["status"] == "complete" else "failed"
+                day["results_status"] = (
+                    existing["results_status"]
+                    if existing["results_status"] in ("complete", "cancelled_meeting")
+                    else "failed"
+                )
+                update_ingestion_state(
+                    cur, d, venue, None, 0, 0, 0,
+                    sectional_done, dividend_done, day["status"], day["error"],
+                    results_status=day["results_status"], results_expected=None,
+                    results_completed=0, results_cancelled=0, results_missing=0,
+                    results_last_error=day["error"],
+                )
                 log_run(cur, d, "download", "failed", 0, started, day["error"])
                 conn.commit()
-                # BUGFIX (found 2026-12-11): this early return used to skip
-                # report.append(day) at the end of run_day, so main() printed
-                # the PREVIOUS day's summary/error for every day that failed
-                # at race 1 (Feb 19/22/25 all showed Feb 14's numbers).
                 report.append(day)
-                import json as _json
-                with open(ROOT / "progress_2026.jsonl", "a", encoding="utf-8") as fh:
-                    fh.write(_json.dumps({"date": d, "venue": venue, "status": "failed",
-                                          "error": day["error"]}, ensure_ascii=False) + "\n")
+                _append_progress(progress_path, day)
                 return day
+
             expected = count_races_from_race1(dest1)
+            whole_meeting_cancelled = False
             if expected is not None:
                 day["method"] = "rt_N"
-            else:
-                # Fallback: probe race numbers until a page has no result table.
+            elif page_has_result_table(dest1):
                 day["method"] = "probe"
                 expected = 1
                 for n in range(2, MAX_RACE_NO_PROBE + 1):
                     url = build_url("racing_result", date=d, venue=venue, race_no=n)
                     dest = dest_path("racing_result", date=d, venue=venue, race_no=n)
                     try:
-                        _, dl, _pw = get_or_download(session, "racing_result", dest, url, conn,
-                                                race_date=d, race_no=n, venue=venue)
-                        day["downloads"] += int(dl); day["playwright_uses"] += int(_pw)
+                        fetch_page("racing_result", dest, url, race_no=n)
                     except RuntimeError as exc:
                         day["error"] = f"probe race {n} download failed: {exc}"
+                        expected = None
                         break
                     if page_has_result_table(dest):
                         expected = n
                     else:
                         break
+            elif has_whole_meeting_cancellation_evidence(page_text(dest1)):
+                day["method"] = "explicit-cancellation"
+                expected = 0
+                whole_meeting_cancelled = True
+            else:
+                # Calendar listed the day, but race 1 has neither a
+                # result table nor explicit cancellation evidence.
+                # Absence is not proof of cancellation.
+                day["method"] = "unverified-missing"
+                day["missing"] = [1]
+                day["error"] = (
+                    "race 1 has no result table and no explicit cancellation "
+                    "evidence; meeting status unverified, not cancelled"
+                )
+                day["status"] = "partial"
+                day["results_status"] = "partial"
+                update_ingestion_state(
+                    cur, d, venue, None, 0, 0, 1,
+                    sectional_done, dividend_done, "partial", day["error"],
+                    results_status="partial", results_expected=None,
+                    results_completed=0, results_cancelled=0, results_missing=1,
+                    results_last_error=day["error"],
+                )
+                log_run(cur, d, "load", "failed", 0, started, day["error"])
+                conn.commit()
+                report.append(day)
+                _append_progress(progress_path, day)
+                return day
             day["expected"] = expected
 
-            # --- racing results 1..expected (race 1 already on disk) ---
             cancelled = []
             missing = []
+            parsed_rows = 0
+            parsed_jockey_nulls = 0
+            parsed_trainer_nulls = 0
+            if whole_meeting_cancelled:
+                day["status"] = "cancelled_meeting"
+                day["results_status"] = "cancelled_meeting"
+                update_ingestion_state(
+                    cur, d, venue, 0, 0, 0, 0, False, False,
+                    "cancelled_meeting",
+                    "explicit whole-meeting cancellation evidence on race 1 page",
+                    results_status="cancelled_meeting", results_expected=0,
+                    results_completed=0, results_cancelled=0, results_missing=0,
+                    results_last_error=(
+                        "explicit whole-meeting cancellation evidence on race 1 page"
+                    ),
+                )
+                log_run(cur, d, "load", "success", 0, started)
+                conn.commit()
+                report.append(day)
+                _append_progress(progress_path, day)
+                return day
+
+            if expected is None:
+                # Probe download failed: expected count is unproven.
+                missing = [1]
+                day["missing"] = missing
+                day["status"] = "partial"
+                day["results_status"] = "partial"
+                update_ingestion_state(
+                    cur, d, venue, None, 0, 0, 1,
+                    sectional_done, dividend_done, "partial", day["error"],
+                    results_status="partial", results_expected=None,
+                    results_completed=0, results_cancelled=0, results_missing=1,
+                    results_last_error=day["error"],
+                )
+                log_run(cur, d, "load", "failed", 0, started, day["error"])
+                conn.commit()
+                report.append(day)
+                _append_progress(progress_path, day)
+                return day
+
             for n in range(1, expected + 1):
                 race_id = f"{d}-{venue}-{n}"
                 url = build_url("racing_result", date=d, venue=venue, race_no=n)
                 dest = dest_path("racing_result", date=d, venue=venue, race_no=n)
-                if n == 1:
-                    html_id = None
-                else:
+                if n > 1:
                     try:
-                        _, dl, _pw = get_or_download(session, "racing_result", dest, url, conn,
-                                                race_date=d, race_no=n, venue=venue)
-                        day["downloads"] += int(dl); day["playwright_uses"] += int(_pw)
+                        fetch_page("racing_result", dest, url, race_no=n)
                     except RuntimeError as exc:
                         missing.append(n)
-                        day["error"] = (day["error"] or "") + f" race {n} download failed: {exc};"
-                        insert_race_placeholder(cur, race_id, d, n, venue, "unknown", None)
+                        day["error"] = (day["error"] or "") + (
+                            f" race {n} download failed: {exc};"
+                        )
+                        insert_race_placeholder(
+                            cur, race_id, d, n, venue, "unknown", None
+                        )
                         continue
                 if page_has_result_table(dest):
-                    _, nrows = load_racing_result(cur, dest)
+                    _races, nrows, stats = load_racing_result(
+                        cur, dest,
+                        expected_race_id=race_id,
+                        expected_race_date=d,
+                        expected_venue=venue,
+                        expected_race_no=n,
+                        return_stats=True,
+                    )
                     if nrows == 0:
-                        missing.append(n)
-                        insert_race_placeholder(cur, race_id, d, n, venue, "unknown", None)
+                        raise ValidationError(
+                            f"{race_id}: result table present but parsed 0 rows"
+                        )
+                    cur.execute(
+                        "SELECT count(*) FROM raw.race_result WHERE race_id=%s",
+                        (race_id,),
+                    )
+                    db_rows = cur.fetchone()[0]
+                    if db_rows != nrows:
+                        raise ValidationError(
+                            f"{race_id}: parsed {nrows} rows but DB has {db_rows} "
+                            "after upsert; stale or missing rows require review"
+                        )
+                    parsed_rows += nrows
+                    parsed_jockey_nulls += stats["jockey_id_null_rows"]
+                    parsed_trainer_nulls += stats["trainer_id_null_rows"]
+                    day["horse_id_null_rows"] += stats["horse_id_null_rows"]
+                elif has_explicit_cancellation_evidence(page_text(dest)):
+                    cancelled.append(n)
+                    mid = manifest_id(
+                        cur, "racing_result", dest,
+                        race_date=d, race_no=n, venue=venue,
+                    )
+                    insert_race_placeholder(
+                        cur, race_id, d, n, venue, "cancelled", mid
+                    )
                 else:
-                    text = page_text(dest)
-                    if "取消" in text:
-                        cancelled.append(n)
-                        # manifest id for this file (recorded by get_or_download
-                        # for n>1; for race 1 re-record from disk)
-                        mid = manifest_id(cur, "racing_result", dest, race_date=d,
-                                          race_no=n, venue=venue)
-                        insert_race_placeholder(cur, race_id, d, n, venue, "cancelled", mid)
-                    else:
-                        missing.append(n)
-                        insert_race_placeholder(cur, race_id, d, n, venue, "unknown", None)
-            day["cancelled"] = len(cancelled)
+                    missing.append(n)
+                    insert_race_placeholder(
+                        cur, race_id, d, n, venue, "unknown", None
+                    )
             day["missing"] = missing
 
-            # --- sectional (once per day) ---
-            sectional_done = False
-            try:
-                url = build_url("sectional", date=d)
-                dest = dest_path("sectional", date=d)
-                _, dl, _pw = get_or_download(session, "sectional", dest, url, conn,
-                                        race_date=d, venue=venue)
-                day["downloads"] += int(dl); day["playwright_uses"] += int(_pw)
-                day["sectional_rows"] = load_sectional(cur, dest)
-                sectional_done = day["sectional_rows"] > 0
-            except RuntimeError as exc:
-                day["error"] = (day["error"] or "") + f" sectional download failed: {exc};"
+            if not results_only:
+                try:
+                    url = build_url("sectional", date=d)
+                    dest = dest_path("sectional", date=d)
+                    fetch_page("sectional", dest, url)
+                    day["sectional_rows"] = load_sectional(cur, dest)
+                    sectional_done = day["sectional_rows"] > 0
+                except RuntimeError as exc:
+                    day["error"] = (day["error"] or "") + (
+                        f" sectional download failed: {exc};"
+                    )
+                try:
+                    url = build_url("dividend", date=d)
+                    dest = dest_path("dividend", date=d)
+                    fetch_page("dividend", dest, url)
+                    day["dividend_rows"] = load_dividend(cur, dest)
+                    dividend_done = day["dividend_rows"] > 0
+                except RuntimeError as exc:
+                    day["error"] = (day["error"] or "") + (
+                        f" dividend download failed: {exc};"
+                    )
 
-            # --- dividend (once per day) ---
-            dividend_done = False
-            try:
-                url = build_url("dividend", date=d)
-                dest = dest_path("dividend", date=d)
-                _, dl, _pw = get_or_download(session, "dividend", dest, url, conn,
-                                        race_date=d, venue=venue)
-                day["downloads"] += int(dl); day["playwright_uses"] += int(_pw)
-                day["dividend_rows"] = load_dividend(cur, dest)
-                dividend_done = day["dividend_rows"] > 0
-            except RuntimeError as exc:
-                day["error"] = (day["error"] or "") + f" dividend download failed: {exc};"
+            completed, cancelled_n, result_rows, sec_rows, div_rows = day_counts(
+                cur, d, venue
+            )
+            if completed + cancelled_n > expected:
+                raise ValidationError(
+                    f"{d} {venue}: DB completed+cancelled "
+                    f"{completed + cancelled_n} exceeds expected {expected}"
+                )
+            if result_rows != parsed_rows and not missing:
+                raise ValidationError(
+                    f"{d} {venue}: parsed {parsed_rows} result rows but DB "
+                    f"day total is {result_rows}"
+                )
+            cur.execute(
+                """SELECT count(*) FILTER (WHERE rr.jockey_id IS NULL),
+                          count(*) FILTER (WHERE rr.trainer_id IS NULL),
+                          count(*) FILTER (WHERE rr.horse_id IS NULL)
+                   FROM raw.race_result rr
+                   JOIN raw.race r ON r.race_id = rr.race_id
+                   WHERE r.race_date=%s AND r.venue=%s""",
+                (d, venue),
+            )
+            db_jockey_nulls, db_trainer_nulls, db_horse_nulls = cur.fetchone()
+            if not missing and (
+                db_jockey_nulls != parsed_jockey_nulls
+                or db_trainer_nulls != parsed_trainer_nulls
+                or db_horse_nulls != 0
+            ):
+                raise ValidationError(
+                    f"{d} {venue}: ID-null reconciliation failed "
+                    f"parsed jockey/trainer={parsed_jockey_nulls}/"
+                    f"{parsed_trainer_nulls}, DB={db_jockey_nulls}/"
+                    f"{db_trainer_nulls}, horse null={db_horse_nulls}"
+                )
 
-            completed, cancelled_n, result_rows, sec_rows, div_rows = day_counts(cur, d, venue)
             day["completed"] = completed
             day["cancelled"] = cancelled_n
             day["result_rows"] = result_rows
             day["sectional_rows"] = sec_rows
             day["dividend_rows"] = div_rows
-            missing_n = (expected or 0) - completed - cancelled_n
-            if missing_n < 0:
-                missing_n = len(missing)
-            last_error = None
-            if missing:
-                last_error = f"missing races (no result table, no 取消 evidence): {missing}"
-            if day["error"]:
-                last_error = (last_error or "") + " | " + day["error"]
-            if expected is not None and missing_n == 0 and sectional_done and dividend_done:
+            day["jockey_id_null_rows"] = db_jockey_nulls
+            day["trainer_id_null_rows"] = db_trainer_nulls
+            day["horse_id_null_rows"] = db_horse_nulls
+            missing_n = expected - completed - cancelled_n
+            if missing_n != len(missing):
+                # Download/missing placeholders are counted in missing;
+                # a mismatch means DB state and this run disagree.
+                raise ValidationError(
+                    f"{d} {venue}: expected {expected}, completed {completed}, "
+                    f"cancelled {cancelled_n}, missing list {missing} do not reconcile"
+                )
+
+            results_complete = (
+                missing_n == 0 and not missing and not day["error"]
+            )
+            if results_complete:
+                results_status = "complete"
+            elif completed or cancelled_n:
+                results_status = "partial"
+            else:
+                results_status = "failed"
+            day["results_status"] = results_status
+
+            if results_only:
+                if existing["status"] == "complete":
+                    status = "complete"
+                elif results_status == "failed":
+                    status = "failed"
+                else:
+                    status = "partial"
+            elif missing_n == 0 and sectional_done and dividend_done and not day["error"]:
                 status = "complete"
             elif day["error"] and completed == 0 and not sectional_done and not dividend_done:
                 status = "failed"
             else:
                 status = "partial"
             day["status"] = status
-            update_ingestion_state(cur, d, venue, expected, completed, cancelled_n,
-                                   missing_n, sectional_done, dividend_done, status, last_error)
-            log_run(cur, d, "load", "success" if status != "failed" else "failed",
-                    result_rows + sec_rows + div_rows, started,
-                    last_error if status == "failed" else None)
+
+            results_error = None
+            if missing:
+                results_error = (
+                    "missing races (no result table and no explicit "
+                    f"cancellation evidence): {missing}"
+                )
+            if day["error"]:
+                results_error = (
+                    (results_error + " | ") if results_error else ""
+                ) + day["error"]
+            last_error = results_error
+            if results_only and status != "complete":
+                note = (
+                    "results-only load; sectional/dividend not loaded by "
+                    "this run, full status remains partial"
+                )
+                last_error = ((last_error + " | ") if last_error else "") + note
+            day["error"] = results_error
+
+            update_ingestion_state(
+                cur, d, venue, expected, completed, cancelled_n, missing_n,
+                sectional_done, dividend_done, status, last_error,
+                results_status=results_status,
+                results_expected=expected,
+                results_completed=completed,
+                results_cancelled=cancelled_n,
+                results_missing=missing_n,
+                results_result_rows=result_rows,
+                results_jockey_id_null_rows=db_jockey_nulls,
+                results_trainer_id_null_rows=db_trainer_nulls,
+                results_last_error=results_error,
+            )
+            log_run(
+                cur, d, "load",
+                "success" if status != "failed" else "failed",
+                result_rows + sec_rows + div_rows, started,
+                last_error if status == "failed" else None,
+            )
             conn.commit()
-            # Durable progress file (survives VM resets, unlike Postgres):
-            # one JSON line per day, appended on every day's completion.
-            import json as _json
-            with open(ROOT / "progress_2026.jsonl", "a", encoding="utf-8") as fh:
-                fh.write(_json.dumps({"date": d, "venue": venue, "expected": expected,
-                                      "completed": completed, "cancelled": cancelled_n,
-                                      "missing": missing, "result_rows": result_rows,
-                                      "sectional_rows": sec_rows, "dividend_rows": div_rows,
-                                      "status": status,
-                                      "playwright_uses": day.get("playwright_uses", 0)},
-                                     ensure_ascii=False) + "\n")
-    except Exception as exc:  # noqa: BLE001 - record and continue to next day
+            report.append(day)
+            _append_progress(progress_path, day)
+            return day
+    except Exception as exc:  # validation or unexpected: rollback whole day
         conn.rollback()
-        day["error"] = f"unexpected: {exc}"
+        day["error"] = f"{type(exc).__name__}: {exc}"
         day["status"] = "failed"
-        with conn.cursor() as cur:
-            update_ingestion_state(cur, d, venue, day["expected"], day["completed"],
-                                   day["cancelled"], len(day["missing"]), False, False,
-                                   "failed", day["error"])
-            log_run(cur, d, "load", "failed", 0, started, day["error"])
-        conn.commit()
-    report.append(day)
-    return day
-
-
-def export_parquet(conn, start, end, out_root=None):
+        day["results_status"] = "failed"
+        try:
+            with conn.cursor() as cur:
+                existing = _existing_ingestion_state(cur, d, venue)
+                completed, cancelled_n, result_rows, sec_rows, div_rows = day_counts(
+                    cur, d, venue
+                )
+                expected = day["expected"]
+                missing_n = (
+                    max(expected - completed - cancelled_n, 0)
+                    if expected is not None else len(day["missing"])
+                )
+                day["completed"] = completed
+                day["cancelled"] = cancelled_n
+                day["result_rows"] = result_rows
+                day["sectional_rows"] = sec_rows
+                day["dividend_rows"] = div_rows
+                # Never downgrade an already-proven complete day because
+                # a later revalidation attempt failed; record the error.
+                status = existing["status"] if existing["status"] == "complete" else "failed"
+                results_status = (
+                    existing["results_status"]
+                    if existing["results_status"] in ("complete", "cancelled_meeting")
+                    else "failed"
+                )
+                day["status"] = status
+                day["results_status"] = results_status
+                update_ingestion_state(
+                    cur, d, venue, expected, completed, cancelled_n, missing_n,
+                    existing["sectional_done"], existing["dividend_done"],
+                    status, day["error"],
+                    results_status=results_status,
+                    results_expected=expected,
+                    results_completed=completed,
+                    results_cancelled=cancelled_n,
+                    results_missing=missing_n,
+                    results_result_rows=result_rows,
+                    results_last_error=day["error"],
+                )
+                log_run(cur, d, "load", "failed", 0, started, day["error"])
+            conn.commit()
+        except Exception as record_exc:  # noqa: BLE001
+            conn.rollback()
+            day["error"] += f"; recording failure also failed: {record_exc}"
+        report.append(day)
+        _append_progress(progress_path, day)
+        return day
+def export_parquet(conn, start, end, out_root=None, results_only=False):
     """Export raw tables to Parquet, partitioned by race_date, plus a
     per-day summary CSV (small tables only — never a full raw table
     as CSV). Returns {table: (parquet_files, rows)}.
@@ -418,6 +827,8 @@ def export_parquet(conn, start, end, out_root=None):
         "sectional_result": "SELECT * FROM raw.sectional_result WHERE race_date BETWEEN %s AND %s ORDER BY race_id, horse_id",
         "dividend": "SELECT * FROM raw.dividend WHERE race_date BETWEEN %s AND %s ORDER BY race_id, pool, winning_combination",
     }
+    if results_only:
+        queries = {k: queries[k] for k in ("race", "race_result")}
     summary = {}
     for table, sql in queries.items():
         df = pd.read_sql(sql, conn, params=(start, end))
@@ -459,7 +870,7 @@ def export_parquet(conn, start, end, out_root=None):
     return summary
 
 
-def record_special_days(conn):
+def record_special_days(conn, start=None, end=None):
     """Known 2026 cancellations / future meeting, recorded explicitly
     (not inferred from the calendar, which is amended after the fact):
     - 2026-09-20 ST: whole meeting cancelled (Tung Chee-hwa funeral).
@@ -467,18 +878,31 @@ def record_special_days(conn):
     - 2026-12-29 HV: replacement night meeting, FUTURE (after the
       backfill end date 2026-12-10). status='pending', never missing/failed.
     """
+    # Historical runs must not create or overwrite 2026 special-day
+    # state outside the requested range.
+    def _in_range(day):
+        return start is None or end is None or start <= day <= end
+
     with conn.cursor() as cur:
-        cur.execute(
+        if _in_range(date(2026, 9, 20)):
+            cur.execute(
             """INSERT INTO ops.ingestion_state
                    (race_date, venue, expected_races, completed_races, cancelled_races,
                     missing_races, racing_result_races, sectional_done, dividend_done,
-                    status, last_error)
+                    status, last_error, results_status, results_expected_races,
+                    results_last_error, results_updated_at)
                VALUES ('2026-09-20','ST',0,0,0,0,0,FALSE,FALSE,'cancelled_meeting',
-                       'Whole meeting cancelled 2026-09-20 (Tung Chee-hwa funeral, HKJC news 2026-09-16); replacement 2026-12-29 HV')
+                       'Whole meeting cancelled 2026-09-20 (Tung Chee-hwa funeral, HKJC news 2026-09-16); replacement 2026-12-29 HV',
+                       'cancelled_meeting',0,
+                       'Whole meeting cancelled 2026-09-20; replacement 2026-12-29 HV',now())
                ON CONFLICT (race_date, venue) DO UPDATE
                  SET status='cancelled_meeting', expected_races=0,
-                     last_error=EXCLUDED.last_error, updated_at=now()""")
-        cur.execute(
+                     results_status='cancelled_meeting', results_expected_races=0,
+                     last_error=EXCLUDED.last_error,
+                     results_last_error=EXCLUDED.results_last_error,
+                     results_updated_at=now(), updated_at=now()""")
+        if _in_range(date(2026, 12, 29)):
+            cur.execute(
             """INSERT INTO ops.ingestion_state
                    (race_date, venue, expected_races, completed_races, cancelled_races,
                     missing_races, racing_result_races, sectional_done, dividend_done,
@@ -498,148 +922,238 @@ def record_special_days(conn):
 NO_RACE_MONTHS = {(2026, 8)}
 
 
-def main():
+def iter_months(start, end):
+    """Yield (year, month) pairs covering the inclusive date range."""
+    year, month = start.year, start.month
+    while (year, month) <= (end.year, end.month):
+        yield year, month
+        month += 1
+        if month == 13:
+            year, month = year + 1, 1
+
+
+def collect_calendar_days(conn, session, start, end, calendar_path=None,
+                          downloader=None, sleep_seconds=None):
+    """Load monthly calendars and return sorted race days in range."""
+    fetch = downloader or get_or_download
+    days = []
+    for year, month in iter_months(start, end):
+        if (year, month) in NO_RACE_MONTHS:
+            print(f"calendar {year}-{month:02d}: no-race month (summer break), skipping")
+            with conn.cursor() as cur:
+                log_run(cur, date(year, month, 1), "load", "success", 0,
+                        datetime.now(),
+                        "no-race month (summer break): HKJC serves "
+                        "September's calendar for August")
+            conn.commit()
+            continue
+        if calendar_path and (year, month) == (start.year, start.month):
+            cal_path = Path(calendar_path)
+        else:
+            cal_path = (ROOT / "data" / "raw_html" / "calendar" /
+                        f"calendar_{year}_{month:02d}.html")
+        if not (cal_path.exists() and cal_path.stat().st_size > 0):
+            url = build_url("calendar", year=year, month=month)
+            print(f"calendar {year}-{month:02d} missing on disk, downloading {url}")
+            fetch(session, "calendar", cal_path, url, conn,
+                  sleep_seconds=sleep_seconds, commit_manifest=False)
+        with conn.cursor() as cur:
+            loaded = load_calendar(cur, cal_path)
+        conn.commit()
+        print(f"calendar {cal_path.name}: {loaded} days loaded")
+        calendar = parse_calendar(cal_path, str(year), f"{month:02d}")
+        for _, row in calendar.iterrows():
+            race_date = date.fromisoformat(row["race_date"])
+            if start <= race_date <= end:
+                days.append((row["race_date"], row["venue"]))
+    return sorted(set(days))
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--start", required=True, help="YYYY-MM-DD")
-    ap.add_argument("--end", required=True, help="YYYY-MM-DD")
+    ap.add_argument("--start", help="YYYY-MM-DD")
+    ap.add_argument("--end", help="YYYY-MM-DD")
+    ap.add_argument("--season", help="racing season YYYY-YYYY, e.g. 2018-2019 "
+                                     "(1 Sep to 31 Jul inclusive)")
+    ap.add_argument("--results-only", action="store_true",
+                    help="load calendar + race + race_result only; skip "
+                         "sectional, dividend, horse_info and veterinary data")
     ap.add_argument("--dsn", default=os.environ.get("HKJC_DSN", DEFAULT_DSN))
     ap.add_argument("--calendar", default=None,
-                    help="calendar HTML path; default data/raw_html/calendar/calendar_<YYYY>_<MM>.html")
-    args = ap.parse_args()
-    start = date.fromisoformat(args.start)
-    end = date.fromisoformat(args.end)
+                    help="calendar HTML path for the first month; default "
+                         "data/raw_html/calendar/calendar_<YYYY>_<MM>.html")
+    ap.add_argument("--no-parquet", action="store_true",
+                    help="skip the Parquet export at the end")
+    args = ap.parse_args(argv)
+    try:
+        start, end = resolve_date_range(args.start, args.end, args.season)
+    except ValueError as exc:
+        ap.error(str(exc))
+    start_text, end_text = start.isoformat(), end.isoformat()
+    mode = "results-only" if args.results_only else "full"
+    print(f"backfill mode={mode} range={start_text}..{end_text}")
     t0 = time.time()
     conn = psycopg2.connect(args.dsn)
     session = requests.Session()
     session.headers.update(HEADERS)
     report = []
     try:
-        # --- calendars, month by month: reuse on disk, else download ---
-        days = []
-        y, m = start.year, start.month
-        while (y, m) <= (end.year, end.month):
-            if (y, m) in NO_RACE_MONTHS:
-                print(f"calendar {y}-{m:02d}: no-race month (summer break), skipping")
-                with conn.cursor() as cur:
-                    log_run(cur, date(y, m, 1), "load", "success",
-                            0, datetime.now(), "no-race month (summer break): "
-                            "HKJC serves September's calendar for August")
-                conn.commit()
-                m += 1
-                if m == 13:
-                    y, m = y + 1, 1
-                continue
-            cal_path = Path(args.calendar) if (args.calendar and (y, m) == (start.year, start.month)) else (
-                ROOT / "data" / "raw_html" / "calendar" / f"calendar_{y}_{m:02d}.html")
-            if not (cal_path.exists() and cal_path.stat().st_size > 0):
-                url = build_url("calendar", year=y, month=m)
-                print(f"calendar {y}-{m:02d} missing on disk, downloading {url}")
-                _, _, _pw = get_or_download(session, "calendar", cal_path, url, conn)
-            with conn.cursor() as cur:
-                n_cal = load_calendar(cur, cal_path)
-                conn.commit()
-            print(f"calendar {cal_path.name}: {n_cal} days loaded")
-            cal = parse_calendar(cal_path, str(y), f"{m:02d}")
-            days.extend([(row["race_date"], row["venue"]) for _, row in cal.iterrows()
-                         if start <= date.fromisoformat(row["race_date"]) <= end])
-            m += 1
-            if m == 13:
-                y, m = y + 1, 1
-        days = sorted(set(days))
+        ensure_results_only_schema(conn)
+        days = collect_calendar_days(
+            conn, session, start, end, calendar_path=args.calendar
+        )
         print(f"race days in range: {len(days)}")
-        record_special_days(conn)
+        record_special_days(conn, start, end)
         consecutive_race1_failures = 0
         for race_date, venue in days:
-            # Resume: skip days already complete.
             with conn.cursor() as cur:
-                cur.execute("SELECT status FROM ops.ingestion_state WHERE race_date=%s AND venue=%s",
-                            (race_date, venue))
+                cur.execute(
+                    """SELECT status, results_status,
+                              results_expected_races, results_completed_races,
+                              results_cancelled_races, results_result_rows,
+                              results_jockey_id_null_rows,
+                              results_trainer_id_null_rows
+                       FROM ops.ingestion_state
+                       WHERE race_date=%s AND venue=%s""",
+                    (race_date, venue),
+                )
                 row = cur.fetchone()
-            if row and row[0] == "complete":
-                print(f"{race_date} {venue}: already complete, skipping")
-                report.append({"date": race_date, "venue": venue, "expected": None,
-                               "method": "skipped-complete", "completed": 0, "cancelled": 0,
-                               "missing": [], "result_rows": 0, "sectional_rows": 0,
-                               "dividend_rows": 0, "status": "complete (skipped)",
-                               "error": None, "downloads": 0, "playwright_uses": 0})
+            full_status = row[0] if row else None
+            results_status = row[1] if row else None
+            already_done = (
+                full_status in ("complete", "cancelled_meeting")
+                or (args.results_only
+                    and results_status in ("complete", "cancelled_meeting"))
+            )
+            if already_done:
+                label = (
+                    "full complete" if full_status == "complete"
+                    else "cancelled meeting" if full_status == "cancelled_meeting"
+                    else "results-only complete"
+                )
+                print(f"{race_date} {venue}: already {label}, skipping")
+                report.append({
+                    "date": race_date, "venue": venue,
+                    "expected": row[2] if row else None,
+                    "method": "skipped-complete",
+                    "completed": row[3] if row else 0,
+                    "cancelled": row[4] if row else 0,
+                    "missing": [],
+                    "result_rows": row[5] if row else 0,
+                    "sectional_rows": 0, "dividend_rows": 0,
+                    "status": full_status,
+                    "results_status": results_status,
+                    "results_only": bool(args.results_only),
+                    "jockey_id_null_rows": row[6] if row else 0,
+                    "trainer_id_null_rows": row[7] if row else 0,
+                    "horse_id_null_rows": 0,
+                    "error": None, "downloads": 0, "playwright_uses": 0,
+                })
                 continue
             print(f"--- {race_date} {venue} ---")
-            run_day(conn, session, date.fromisoformat(race_date), venue, report)
-            d = report[-1]
-            print(f"  expected={d['expected']} ({d['method']}) completed={d['completed']} "
-                  f"cancelled={d['cancelled']} missing={d['missing']} "
-                  f"results={d['result_rows']} sectional={d['sectional_rows']} "
-                  f"dividend={d['dividend_rows']} status={d['status']} playwright={d.get('playwright_uses', 0)}")
-            if d["error"]:
-                print(f"  error: {d['error']}")
-            # Sustained-failure abort (Feb 2026 lesson): if HKJC is timing
-            # out, 3 consecutive days failing at race 1 means stop the
-            # month and resume later, instead of burning 3 retries on
-            # every race of every remaining day.
-            if d["status"] == "failed" and d.get("error") and "race 1 download failed" in d["error"]:
+            run_day(conn, session, date.fromisoformat(race_date), venue, report,
+                    results_only=args.results_only)
+            day = report[-1]
+            print(f"  expected={day['expected']} ({day['method']}) "
+                  f"completed={day['completed']} cancelled={day['cancelled']} "
+                  f"missing={day['missing']} results={day['result_rows']} "
+                  f"sectional={day['sectional_rows']} dividend={day['dividend_rows']} "
+                  f"status={day['status']} results_status={day['results_status']} "
+                  f"jockey_id_null={day['jockey_id_null_rows']} "
+                  f"trainer_id_null={day['trainer_id_null_rows']} "
+                  f"playwright={day.get('playwright_uses', 0)}")
+            if day["error"]:
+                print(f"  error: {day['error']}")
+            if (day["results_status"] == "failed" and day.get("error")
+                    and "race 1 download failed" in day["error"]):
                 consecutive_race1_failures += 1
                 if consecutive_race1_failures >= 3:
-                    print("ABORT: 3 consecutive days failed at race 1 (HKJC unreachable); "
-                          "stopping this month, resume later from ingestion_state.")
+                    print("ABORT: 3 consecutive days failed at race 1 "
+                          "(HKJC unreachable); stopping, resume later "
+                          "from ingestion_state.")
                     break
             else:
                 consecutive_race1_failures = 0
-            # Parquet export per month is done at the end (see below);
-            # a crash mid-month still leaves ingestion_state as resume point.
     finally:
+        session.close()
         conn.close()
 
-    # New horse_ids seen in range but not yet in raw.horse_info (no download).
-    conn = psycopg2.connect(args.dsn)
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT count(DISTINCT rr.horse_id) FROM raw.race_result rr "
-            "JOIN raw.race r ON r.race_id = rr.race_id "
-            "WHERE r.race_date BETWEEN %s AND %s "
-            "AND rr.horse_id NOT IN (SELECT horse_id FROM raw.horse_info)",
-            (args.start, args.end))
-        new_horses = cur.fetchone()[0]
-        cur.execute(
-            "SELECT DISTINCT rr.horse_id FROM raw.race_result rr "
-            "JOIN raw.race r ON r.race_id = rr.race_id "
-            "WHERE r.race_date BETWEEN %s AND %s "
-            "AND rr.horse_id NOT IN (SELECT horse_id FROM raw.horse_info) "
-            "ORDER BY 1 LIMIT 20", (args.start, args.end))
-        sample_new = [r[0] for r in cur.fetchall()]
-    conn.close()
+    new_horses = None
+    sample_new = []
+    if not args.results_only:
+        conn = psycopg2.connect(args.dsn)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT count(DISTINCT rr.horse_id)
+                       FROM raw.race_result rr
+                       JOIN raw.race r ON r.race_id = rr.race_id
+                       WHERE r.race_date BETWEEN %s AND %s
+                         AND rr.horse_id NOT IN (SELECT horse_id FROM raw.horse_info)""",
+                    (start_text, end_text),
+                )
+                new_horses = cur.fetchone()[0]
+                cur.execute(
+                    """SELECT DISTINCT rr.horse_id
+                       FROM raw.race_result rr
+                       JOIN raw.race r ON r.race_id = rr.race_id
+                       WHERE r.race_date BETWEEN %s AND %s
+                         AND rr.horse_id NOT IN (SELECT horse_id FROM raw.horse_info)
+                       ORDER BY 1 LIMIT 20""",
+                    (start_text, end_text),
+                )
+                sample_new = [row[0] for row in cur.fetchall()]
+        finally:
+            conn.close()
 
-    # Parquet export (partitioned by race_date) + per-day summary CSV.
-    conn = psycopg2.connect(args.dsn)
-    try:
-        pq = export_parquet(conn, args.start, args.end)
-        print("Parquet export:", pq)
-        # Verify a sample file reads back with the same row count.
-        import pandas as pd
-        for table in ("race_result", "dividend"):
-            files = sorted((ROOT / "data" / "exports" / "parquet" / table).rglob("*.parquet"))
-            if files:
-                df = pd.read_parquet(files[0])
-                print(f"  verify {table}: {files[0].relative_to(ROOT)} reads back {len(df)} rows")
-    finally:
-        conn.close()
+    if not args.no_parquet:
+        conn = psycopg2.connect(args.dsn)
+        try:
+            parquet = export_parquet(
+                conn, start_text, end_text, results_only=args.results_only
+            )
+            print("Parquet export:", parquet)
+            import pandas as pd
+
+            tables = ("race_result",) if args.results_only else (
+                "race_result", "dividend"
+            )
+            for table in tables:
+                files = sorted(
+                    (ROOT / "data" / "exports" / "parquet" / table).rglob("*.parquet")
+                )
+                if files:
+                    frame = pd.read_parquet(files[0])
+                    print(f"  verify {table}: "
+                          f"{files[0].relative_to(ROOT)} reads back {len(frame)} rows")
+        finally:
+            conn.close()
 
     print()
     print("PER-DAY SUMMARY")
-    print(f"{'date':<12} {'venue':<6} {'exp':>3} {'done':>4} {'canc':>4} {'miss':<12} {'res':>5} {'sect':>5} {'div':>5}  status")
-    for d in report:
-        print(f"{d['date']:<12} {d['venue']:<6} {str(d['expected']):>3} {d['completed']:>4} "
-              f"{d['cancelled']:>4} {str(d['missing']):<12} {d['result_rows']:>5} "
-              f"{d['sectional_rows']:>5} {d['dividend_rows']:>5}  {d['status']} ({d['method']})")
+    print(f"{'date':<12} {'venue':<6} {'exp':>3} {'done':>4} {'canc':>4} "
+          f"{'miss':<12} {'res':>5} {'sect':>5} {'div':>5}  status / results_status")
+    for day in report:
+        print(f"{day['date']:<12} {day['venue']:<6} {str(day['expected']):>3} "
+              f"{day['completed']:>4} {day['cancelled']:>4} "
+              f"{str(day['missing']):<12} {day['result_rows']:>5} "
+              f"{day['sectional_rows']:>5} {day['dividend_rows']:>5}  "
+              f"{day['status']} / {day['results_status']} ({day['method']})")
     print()
-    print(f"totals: days={len(report)} result_rows={sum(d['result_rows'] for d in report)} "
+    print(f"totals: days={len(report)} "
+          f"result_rows={sum(d['result_rows'] for d in report)} "
           f"sectional_rows={sum(d['sectional_rows'] for d in report)} "
           f"dividend_rows={sum(d['dividend_rows'] for d in report)} "
           f"cancelled={sum(d['cancelled'] for d in report)} "
-          f"missing={sum(len(d['missing']) for d in report)}")
-    print(f"new horse_ids in range not yet in raw.horse_info: {new_horses} "
-          f"(sample: {sample_new}) — NOT downloaded (no Selenium in pilot)")
+          f"missing={sum(len(d['missing']) for d in report)} "
+          f"jockey_id_null={sum(d['jockey_id_null_rows'] for d in report)} "
+          f"trainer_id_null={sum(d['trainer_id_null_rows'] for d in report)}")
+    if args.results_only:
+        print("horse_info: skipped by results-only mode (not downloaded, not queried)")
+    else:
+        print(f"new horse_ids in range not yet in raw.horse_info: {new_horses} "
+              f"(sample: {sample_new}) — NOT downloaded")
     print(f"elapsed: {time.time() - t0:.0f}s")
-
-
+    return report
 if __name__ == "__main__":
     main()

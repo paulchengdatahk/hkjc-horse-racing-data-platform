@@ -36,6 +36,18 @@ ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data" / "raw_html"
 
 
+def manifest_file_path(path):
+    """Repo-relative manifest path; never persist a user's home path."""
+    p = Path(path)
+    try:
+        return str(p.resolve().relative_to(ROOT))
+    except ValueError:
+        parts = p.parts
+        if "raw_html" in parts:
+            return str(Path("data", *parts[parts.index("raw_html"):]))
+        return p.name
+
+
 def build_url(source_type, **kw):
     if source_type == "calendar":
         return (f"{BASE_URL}/Fixture.aspx?CalYear={kw['year']}&CalMonth={kw['month']:02d}")
@@ -88,7 +100,7 @@ def download(url, dest, session=None):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(resp.content)
             return {
-                "file_path": str(dest.relative_to(ROOT)),
+                "file_path": manifest_file_path(dest),
                 "source_url": url,
                 "sha256": hashlib.sha256(resp.content).hexdigest(),
                 "http_status": resp.status_code,
@@ -102,9 +114,14 @@ def download(url, dest, session=None):
 
 
 def record_manifest(conn, source_type, manifest, race_date=None, race_no=None,
-                    venue=None, horse_id=None):
+                    venue=None, horse_id=None, commit=True):
     """Insert one row into ops.raw_html_manifest; returns html_id.
-    conn is a psycopg2 connection (or None to skip DB recording)."""
+    conn is a psycopg2 connection (or None to skip DB recording).
+
+    ``commit=False`` keeps the manifest row inside the caller's day
+    transaction, so a validation failure rolls the whole day back
+    instead of leaving manifest rows for data that was rejected.
+    """
     if conn is None:
         return None
     with conn.cursor() as cur:
@@ -123,7 +140,8 @@ def record_manifest(conn, source_type, manifest, race_date=None, race_no=None,
              manifest["http_status"], manifest["downloaded_at"]),
         )
         html_id = cur.fetchone()[0]
-    conn.commit()
+    if commit:
+        conn.commit()
     return html_id
 
 

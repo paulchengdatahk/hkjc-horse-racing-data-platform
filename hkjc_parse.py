@@ -150,13 +150,21 @@ def parse_racing_result(path):
         result, horse_no, horse, jockey, trainer = vals[0], vals[1], vals[2], vals[3], vals[4]
         m = re.match(r"^(.*?)\s*\((.*?)\)$", horse.replace("\xa0", " ").strip())
         horse_name, horse_code = (m.group(1).strip(), m.group(2)) if m else (horse, None)
-        # 'WV' is HKJC's result code for a withdrawn horse (e.g. J176 on
-        # 2026-12-09-HV-1: result 'WV', jockey '---'). A withdrawn horse
-        # may still have a declared jockey in the table (e.g. J050 on
-        # 2026-06-21-ST-9, jockey YML), so 'WV' alone is sufficient
-        # evidence — do NOT also require a blank jockey. The old
-        # '' / '---' rule is kept for pages that use blanks instead.
-        withdrawn = result == "WV" or (result in ("", "---") and jockey in ("", "---"))
+        # 'WV' and 'WX' are HKJC result codes for withdrawn horses
+        # (e.g. J176 on 2026-12-09-HV-1: result 'WV', jockey '---';
+        # CK106 on 2009-12-27-ST-4: result 'WX', blank horse number
+        # and jockey). A withdrawn horse may still have a declared
+        # jockey in the table (e.g. J050 on 2026-06-21-ST-9, jockey
+        # YML), so either code alone is sufficient evidence — do NOT
+        # also require a blank jockey. Pages that use blanks instead
+        # of a code leave result '' / '---'; that is withdrawn when
+        # the horse number is also blank (K444 on 2026-12-29-HV-4:
+        # blank result and horse number, declared jockey 田泰安) or
+        # the jockey is blank / '---'.
+        withdrawn = result in ("WV", "WX") or (
+            result in ("", "---")
+            and (horse_no in ("", "---") or jockey in ("", "---"))
+        )
         rows.append(
             {
                 "race_id": race_id,
@@ -167,10 +175,12 @@ def parse_racing_result(path):
                 "horse_name": horse_name,
                 "horse_source_ref": _link_id(tds[2], "horseid"),
                 "horse_no": horse_no,
-                "finish_position": None if result in ("", "---", "WV") else result,
+                "finish_position": (
+                    None if result in ("", "---", "WV", "WX") else result
+                ),
                 "status": "withdrawn" if withdrawn else "completed",
                 "jockey_id": _link_id(tds[3], "jockeyid"),
-                "jockey_name": None if jockey == "---" else jockey,
+                "jockey_name": None if jockey in ("", "---") else jockey,
                 "trainer_id": _link_id(tds[4], "trainerid"),
                 "trainer_name": trainer,
                 "actual_weight": vals[5],

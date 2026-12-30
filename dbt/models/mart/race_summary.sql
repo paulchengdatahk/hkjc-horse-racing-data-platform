@@ -19,7 +19,7 @@ with winners as (
     from {{ ref('stg_race_result') }}
     where is_winner
 {% if is_incremental() %}
-and race_date >= (select max(race_date) - interval '7 days' from {{ this }})
+and {{ incremental_date_filter('race_date') }}
 {% endif %}
     order by race_id, horse_no
 ),
@@ -30,7 +30,7 @@ dividends as (
         count(*) as dividend_rows
     from {{ ref('stg_dividend') }}
 {% if is_incremental() %}
-where race_date >= (select max(race_date) - interval '7 days' from {{ this }})
+where {{ incremental_date_filter('race_date') }}
 {% endif %}
     group by race_id
 )
@@ -63,5 +63,5 @@ left join winners as w
 left join dividends as d
     on d.race_id = r.race_id
 {% if is_incremental() %}
-where r.race_date >= (select max(race_date) - interval '7 days' from {{ this }})
+where {{ incremental_date_filter('r.race_date', max_column='race_date') }}
 {% endif %}

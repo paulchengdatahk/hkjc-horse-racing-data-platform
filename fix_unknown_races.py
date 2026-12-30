@@ -7,6 +7,7 @@ validator 全歷史掃描因此 fail。呢個 script 對每場：
 3. 印入庫行數同 race status
 唔掂其他任何 data。跑完之後 clear validate 重跑成個 DAG 下游。
 """
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -22,8 +23,13 @@ from load_samples import DEFAULT_DSN, load_racing_result
 RACES = [("2026-01-18", "ST", 6), ("2026-12-09", "HV", 9)]
 
 
-def main():
-    dsn = os.environ.get("HKJC_DSN", DEFAULT_DSN)
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Re-download and reload the two known unknown races."
+    )
+    parser.add_argument("--dsn", default=os.environ.get("HKJC_DSN", DEFAULT_DSN))
+    args = parser.parse_args(argv)
+    dsn = args.dsn
     conn = psycopg2.connect(dsn)
     session = requests.Session()
     for date, venue, race_no in RACES:
@@ -37,7 +43,10 @@ def main():
         record_manifest(conn, "racing_result", manifest,
                         race_date=date, race_no=race_no, venue=venue)
         with conn.cursor() as cur:
-            n_race, n_rows = load_racing_result(cur, dest)
+            n_race, n_rows = load_racing_result(
+                cur, dest, expected_race_id=race_id,
+                expected_race_date=date, expected_venue=venue,
+                expected_race_no=race_no)
             cur.execute("SELECT status FROM raw.race WHERE race_id=%s", (race_id,))
             status = cur.fetchone()[0]
             cur.execute("SELECT count(*) FROM raw.race_result WHERE race_id=%s",

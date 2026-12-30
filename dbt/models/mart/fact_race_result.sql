@@ -59,5 +59,5 @@ select
     rating_season_start
 from {{ ref('stg_cleaned_race_data') }}
 {% if is_incremental() %}
-where race_date >= (select max(race_date) - interval '7 days' from {{ this }})
+where {{ incremental_date_filter('race_date') }}
 {% endif %}

@@ -9,7 +9,7 @@ with runs as (
     from {{ ref('fact_race_result') }}
     where status = 'completed' and trainer_id is not null
     {% if is_incremental() %}
-        and race_date >= (select max(as_of_race_date) - interval '37 days' from {{ this }})
+        and {{ incremental_source_filter('race_date', 37, 365) }}
     {% endif %}
 ),
 trainer_days as (
@@ -30,6 +30,6 @@ left join runs r
  and r.racing_season = d.racing_season
  and r.race_date < d.as_of_race_date
 {% if is_incremental() %}
-where d.as_of_race_date >= (select max(as_of_race_date) - interval '7 days' from {{ this }})
+where {{ incremental_date_filter('d.as_of_race_date', max_column='as_of_race_date') }}
 {% endif %}
 group by d.trainer_id, d.trainer_name, d.as_of_race_date, d.racing_season

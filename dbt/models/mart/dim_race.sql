@@ -11,7 +11,7 @@ with runners as (
         count(*) as runners
     from {{ ref('stg_race_result') }}
 {% if is_incremental() %}
-where race_date >= (select max(race_date) - interval '7 days' from {{ this }})
+where {{ incremental_date_filter('race_date') }}
 {% endif %}
     group by race_id
 )
@@ -34,5 +34,5 @@ from {{ ref('stg_race') }} as r
 left join runners as run
     on run.race_id = r.race_id
 {% if is_incremental() %}
-where r.race_date >= (select max(race_date) - interval '7 days' from {{ this }})
+where {{ incremental_date_filter('r.race_date', max_column='race_date') }}
 {% endif %}
