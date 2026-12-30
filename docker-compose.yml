@@ -40,6 +40,11 @@ x-airflow-common: &airflow-common
     AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
     AIRFLOW_ADMIN_EMAIL: ${AIRFLOW_ADMIN_EMAIL}
     TZ: Asia/Hong_Kong
+    # dbt writes to /tmp: named volumes nested under the ./dbt bind mount
+    # are root-owned and block uid 50000 (CI run3 evidence).
+    DBT_LOG_PATH: /tmp/dbt-logs
+    DBT_TARGET_PATH: /tmp/dbt-target
+    DBT_PACKAGES_INSTALL_PATH: /tmp/dbt-packages
   volumes:
     # Whole project: DAG imports backfill.py / validate.py / hkjc_parse.py
     # from here, and data/raw_html + data/exports live here too.
@@ -50,9 +55,6 @@ x-airflow-common: &airflow-common
     # clone owned by your uid never blocks uid 50000 (bind-mount trap).
     - airflow_logs:/opt/airflow/logs
     - airflow_plugins:/opt/airflow/plugins
-    - dbt_target:/opt/airflow/dbt/target
-    - dbt_logs:/opt/airflow/dbt/logs
-    - dbt_packages:/opt/airflow/dbt/dbt_packages
     - hkjc_data:/opt/airflow/hkjc/data
   depends_on:
     postgres:
@@ -160,7 +162,4 @@ volumes:
   pgdata:
   airflow_logs:
   airflow_plugins:
-  dbt_target:
-  dbt_logs:
-  dbt_packages:
   hkjc_data:
