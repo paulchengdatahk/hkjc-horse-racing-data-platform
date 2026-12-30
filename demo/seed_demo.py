@@ -54,8 +54,10 @@ def build():
                 stmts.append(f"INSERT INTO raw.race_result (race_id,horse_id,horse_name,horse_source_ref,horse_no,finish_position,status,jockey_id,jockey_name,trainer_id,trainer_name,actual_weight,horse_weight,draw,lbw,running_position_raw,finish_time_raw,win_odds_raw) VALUES ({q(race_id)},{q(hid)},{q(hname)},{q('DEMO_'+hid)},{pos},{q(str(pos))},'completed',{q(jid)},{q(jname)},{q(tid)},{q(tname)},126,1100,{draw},'1.0','1 1 1','1.10.00',{q(str(odds))}) ON CONFLICT (race_id,horse_id) DO NOTHING;")
                 secs = [round(RNG.uniform(22, 26), 2) for _ in range(6)]
                 stmts.append(f"INSERT INTO raw.sectional_result (race_id,race_date,race_no,horse_id,horse_name,horse_no,finishing_order,finish_time_raw,section_1_sec,section_2_sec,section_3_sec,section_4_sec,section_5_sec,section_6_sec) VALUES ({q(race_id)},{q(rdate)},{race_no},{q(hid)},{q(hname)},{pos},{q(str(pos))},'1.10.00',{','.join(map(str,secs))}) ON CONFLICT (race_id,horse_id) DO NOTHING;")
-            for pool in ("WIN", "PLACE"):
-                stmts.append(f"INSERT INTO raw.dividend (race_id,race_date,race_no,pool,winning_combination,dividend_raw) VALUES ({q(race_id)},{q(rdate)},{race_no},{q(pool)},'1','50.00') ON CONFLICT (race_id,pool,winning_combination) DO NOTHING;")
+            # Pool names/counts must match validate.py HKJC rules:
+            # 12 runners -> 1 獨贏 row + 3 位置 rows (horse_no = finish pos here).
+            for pool, combo in (("獨贏", "1"), ("位置", "1"), ("位置", "2"), ("位置", "3")):
+                stmts.append(f"INSERT INTO raw.dividend (race_id,race_date,race_no,pool,winning_combination,dividend_raw) VALUES ({q(race_id)},{q(rdate)},{race_no},{q(pool)},{q(combo)},'50.00') ON CONFLICT (race_id,pool,winning_combination) DO NOTHING;")
     # Vet incidents before later race days so vet_return has first returns.
     for i, (hid, hname) in enumerate(HORSES[:40]):
         incident = date(2025, 10, 1) + timedelta(days=i * 3)

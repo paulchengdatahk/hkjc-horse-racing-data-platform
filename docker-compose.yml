@@ -22,7 +22,7 @@ x-airflow-common: &airflow-common
     # The default session backend only works from a browser login.
     AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth
     AIRFLOW__CORE__LOAD_EXAMPLES: "False"
-    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
     AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
     AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "30"
     # HKJC code + dbt connection (the DAG and dbt read these)
@@ -75,6 +75,7 @@ services:
       - ./sql/002_vet_record.sql:/docker-entrypoint-initdb.d/003_vet_record.sql:ro
       - ./sql/003_vet_database.sql:/docker-entrypoint-initdb.d/004_vet_database.sql:ro
       - ./docker/initdb/005_grants.sql:/docker-entrypoint-initdb.d/005_grants.sql:ro
+      - ./sql/004_results_only_backfill.sql:/docker-entrypoint-initdb.d/006_results_only_backfill.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB} -p 5432"]
       interval: 5s

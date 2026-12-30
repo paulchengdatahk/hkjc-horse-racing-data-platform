@@ -41,6 +41,20 @@ CREATE TABLE IF NOT EXISTS ops.ingestion_state (
     status             TEXT NOT NULL DEFAULT 'pending'
                        CHECK (status IN ('pending','partial','complete','failed','cancelled_meeting')),
     last_error         TEXT,
+    -- Results-only scope is tracked separately: status above is the
+    -- full pipeline (results + sectional + dividend), while
+    -- results_status covers calendar + race + race_result only.
+    results_status     TEXT NOT NULL DEFAULT 'pending'
+                       CHECK (results_status IN ('pending','partial','complete','failed','cancelled_meeting')),
+    results_expected_races INT,
+    results_completed_races INT NOT NULL DEFAULT 0,
+    results_cancelled_races INT NOT NULL DEFAULT 0,
+    results_missing_races INT NOT NULL DEFAULT 0,
+    results_result_rows INT NOT NULL DEFAULT 0,
+    results_jockey_id_null_rows INT NOT NULL DEFAULT 0,
+    results_trainer_id_null_rows INT NOT NULL DEFAULT 0,
+    results_last_error TEXT,
+    results_updated_at TIMESTAMPTZ,
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (race_date, venue)
 );

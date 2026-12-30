@@ -10,7 +10,7 @@ A daily batch data platform for Hong Kong horse racing: it ingests public race r
 - **Driven by business questions**: eight analytical questions, six modelled and on dashboards, two available as ad hoc SQL. Completion status is stated plainly below.
 - **Every decision has a trade-off**: why batch and not streaming, why raw HTML is retained, why the two veterinary sources stay separate, why the backup identity can create but never read or delete.
 - **Reliability, measured**: idempotent re-runs leave row counts unchanged; one restore drill completed with table-by-table reconciliation; failures notify immediately.
-- **Security boundary**: this public showcase is fully separate from production. No real data, no secrets, no personal information. Synthetic demo data is included so anyone can clone and try the modelling flow.
+- **Security boundary**: this public showcase is fully separate from production: no production database, no secrets, no personal information. The demo database seed is fully synthetic. One deliberate exception, stated plainly: the bundled React dashboard and its screenshots show a real exported snapshot (latest 500 completed races to 2026-12-16, plus draw/vet aggregates) so the presentation layer shows real shapes; it is read-only snapshot data, never a live connection.
 
 This document starts with the overall picture, then goes section by section into implementation detail and design trade-offs. Each section opens with a plain-language summary, so a reader new to this kind of system can follow along.
 
@@ -47,7 +47,7 @@ In plain terms: the system is a pipeline. Website data comes in, gets cleaned, g
 
 Each technology, with the decision and its trade-off:
 
-- **Python ingestion**: requests-first, browser fallback. Trade-off: simple and controllable, no heavy crawling framework; the cost is manual parser fixes when page layout changes, mitigated by raw HTML retention and replay.
+- **Python ingestion**: requests-first, with an optional Playwright browser fallback when Playwright is installed (it is not in the default image; without it the fallback returns False and the day is recorded failed, not silently skipped). Trade-off: simple and controllable, no heavy crawling framework; the cost is manual parser fixes when page layout changes, mitigated by raw HTML retention and replay.
 - **PostgreSQL**: single-machine data volume is small, and relational queries and joins are the core need. Trade-off: no horizontal scaling, in exchange for simplicity and reliability.
 - **dbt**: transformation logic is versioned, with tests and documentation alongside the models. Trade-off: a learning curve, in exchange for an auditable modelling process.
 - **Airflow**: mature scheduling, retries and branching logic. Trade-off: heavy for a single-machine project, but failure handling comes built in instead of hand-rolled.
@@ -81,11 +81,11 @@ Task dependencies and trigger rules, spelled out because this is easy to misread
 In plain terms: ingestion means a program fetching public web pages, like a robot copying them page by page. The point is not copying fast; it is copying politely, and being able to trace mistakes.
 
 - **Discovery**: calendar-driven. Only that day's race pages are fetched; there is no whole-site crawl
-- **HTTP handling**: a fixed 10-second pause between requests, requests executed sequentially with no parallel fetching, timeouts and three retries with exponential backoff. Polite requesting that does not overload the source site
+- **HTTP handling**: a 10-second pause between race-page requests in the main downloader (the veterinary fetcher uses 4 seconds), requests executed sequentially with no parallel fetching, timeouts and up to five attempts with exponential backoff. Polite requesting that does not overload the source site
 - **Raw HTML retained in full**: parser mistakes can be fixed by replay, without re-downloading; questionable numbers can be traced to source. Retention does not prove the parser is correct; correctness is guarded by validation and tests
 - **Parsing**: separate BeautifulSoup parsers for results, sectionals, dividends and horse information
 - **Validation**: checks run before data reaches the mart. Bad data fails the DAG loudly with a notification instead of quietly producing wrong numbers
-- **Idempotency**: temporary table plus upsert inside one transaction, rollback on failure. Re-running the same day leaves row counts unchanged, verified by measurement
+- **Idempotency**: row-by-row `INSERT ... ON CONFLICT DO UPDATE` upserts inside one transaction per race day, rollback on failure (no temporary-table staging step). Re-running the same day leaves row counts unchanged, verified by measurement
 - **Failure handling**: backoff under rate limiting, task retries after 10 minutes, and ingestion state recording expected versus completed races, so partial success is detectable
 
 Completeness judgement and ingestion state, as actually implemented rather than as intended:
@@ -124,7 +124,7 @@ In plain terms: data that is wrong without saying so is the dangerous kind. This
 
 - **104 dbt data tests** run automatically after every modelling run; failure fails the DAG
 - Incremental loading with idempotency, verified by re-runs with identical row counts
-- Incremental window trade-off: `fact_race_result` merges over a 7-day lookback; `jockey_form_30d` and `trainer_form` use a 37-day source window (30-day form plus buffer). Windows differ per mart, sized to each calculation. Official revisions inside a window are absorbed; historical revisions outside it are not guaranteed to be captured and need a full refresh or backfill. The 7-day window is an engineering trade-off, not a promise that every historical revision lands
+- Incremental window trade-off: `fact_race_result` merges over a 7-day lookback; `jockey_form_30d` uses a 37-day source window (30-day form plus buffer); `trainer_form` reads 372 days of source because its counts are season-to-date from 1 September; `horse_form` reads each in-window horse's full history because last-five-runs has no time bound. Windows differ per mart, sized to each calculation. Official revisions inside a window are absorbed; historical revisions outside it are not guaranteed to be captured and need a full refresh or backfill. The 7-day window is an engineering trade-off, not a promise that every historical revision lands
 - Calendar-driven scheduling: non-race days skip race ingestion automatically
 - Known gaps, stated: validator ID-null checks and parser regression fixtures are the next hardening step. Until they exist, comprehensive coverage is not claimed
 
@@ -206,7 +206,7 @@ cd hkjc-horse-racing-data-platform
 cp .env.demo.example .env
 ```
 
-Edit `.env` and replace every CHANGE_ME with your own passwords. Leave Discord and backup settings empty and they are skipped automatically.
+Edit `.env` and replace every CHANGE_ME with your own passwords. Two values need care: `AIRFLOW_FERNET_KEY` must be a real Fernet key (generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`; an arbitrary password will not work, and changing it later makes previously encrypted values unreadable), and the password inside `HKJC_DSN` must match `PIPELINE_DB_PASSWORD` exactly. Avoid `@ : / '` characters in passwords, which break DSN parsing. Leave Discord and backup settings empty and they are skipped automatically. The DAG is created paused in this showcase stack, so a fresh clone never crawls HKJC on its own; unpause it in Airflow only if you deliberately want live ingestion.
 
 ```bash
 docker compose up -d --build
@@ -229,26 +229,26 @@ Interfaces: Airflow at http://127.0.0.1:8080, Metabase at http://127.0.0.1:3000,
 To load one historical racing season's race results without sectional, dividend, horse-info or veterinary pages:
 
 ```bash
-HKJC_DSN=postgresql://user:password@localhost:5432/hkjc \
-  python backfill.py --season 2018-2019 --results-only
+docker compose exec airflow-scheduler \
+  python /opt/airflow/hkjc/backfill.py --season 2018-2019 --results-only
 ```
 
 A season means 1 September of the first year through 31 July of the second year, inclusive; the two years must be consecutive. The command discovers race days from the monthly calendars, then loads only `raw.racing_calendar`, `raw.race` and `raw.race_result`. Completion for this narrower scope is stored in `ops.ingestion_state.results_status`; the full-pipeline `status` remains `partial` until sectional and dividend data are also loaded, so results-only completion never masquerades as full completion.
 
 Validation is fail-loud and transactional per race day: horse IDs and horse/jockey/trainer names are required for completed runners, duplicate `(race_id, horse_id)` keys reject the day, and parsed runner counts are reconciled against the database before commit. Historical jockey/trainer IDs may be NULL when HKJC no longer links a retired person's profile, but the name must still be present; ID-null counts are recorded per day. A calendar day with no result table is treated as cancelled only when the page contains explicit cancellation evidence. Absence alone leaves the day `partial` and resumable, never silently cancelled.
 
-Raw backfill and mart backfill are one operation. Incremental mart models normally merge only a rolling recent window, so historical raw rows stay out of the mart until the same window is merged explicitly — no full refresh needed. After loading September–December 2009 into raw, for example:
+Raw backfill and mart backfill are one operation. Incremental mart models normally merge only a rolling recent window, so historical raw rows stay out of the mart until the same window is merged explicitly. After loading September–December 2009 into raw into a warehouse whose mart does not yet contain later rows that depend on it, for example:
 
 ```bash
 cd dbt
 dbt run --select dim_race fact_race_result race_summary \
   --vars '{"backfill_start": "2009-09-01", "backfill_end": "2009-12-31"}'
 dbt run --select horse_form jockey_form_30d trainer_form \
-  --vars '{"backfill_start": "2009-09-01", "backfill_end": "2010-02-28"}'
+  --vars '{"backfill_start": "2009-09-01", "backfill_end": "2010-07-31"}'
 dbt test
 ```
 
-The form models extend two months past the raw window because their as-of calculations for early 2010 depend on late-2009 runs. Both vars must be passed together as `YYYY-MM-DD` dates; a partial or reversed window fails at compile time rather than falling back silently. With no vars, daily incremental behaviour is unchanged, and re-running the same bounded window is idempotent. Table-materialised models (`dim_horse`, `dim_jockey`, `dim_trainer`, `draw_bias`, `odds_calibration`, `vet_return`) rebuild on every run and need no window. This is tested behaviour, not a claim that every historical HKJC layout is bug-free; reconcile each month before trusting a full season.
+The form window extends to the end of that racing season (31 July 2010), not just past the raw window: trainer season-to-date counts and horse last-five-runs for every later date in the season depend on the backfilled runs, and horse form has no time bound at all. If you insert history before dates already in the mart, a bounded window that stops early leaves later form rows stale; extend the form window to the season end at minimum, and prefer `dbt run --full-refresh --select horse_form jockey_form_30d trainer_form` when in doubt. The two-month extension used in an earlier version of this guide was not sufficient in general. Both vars must be passed together as `YYYY-MM-DD` dates; a partial or reversed window fails at compile time rather than falling back silently. With no vars, daily incremental behaviour is unchanged, and re-running the same bounded window is idempotent. Table-materialised models (`dim_horse`, `dim_jockey`, `dim_trainer`, `draw_bias`, `odds_calibration`, `vet_return`) need no window, but the `--select` commands above do not run them; run a plain `dbt run` afterwards to rebuild them. This is tested behaviour, not a claim that every historical HKJC layout is bug-free; reconcile each month before trusting a full season.
 
 > Warning: `docker compose down -v` permanently deletes the demo database volume. Run it only when you intend to start from zero.
 
@@ -256,7 +256,7 @@ The form models extend two months past the raw window because their as-of calcul
 
 ## Honest disclosure
 
-A personal learning and portfolio project. Data comes from public web pages and is used for learning only. No betting advice, no commercial service. Development was AI-assisted; the architecture, specifications, verification standards and operations are the author's. This public version contains no real data, no secrets and no personal information.
+A personal learning and portfolio project. Data comes from public web pages and is used for learning only. No betting advice, no commercial service. Development was AI-assisted; the architecture, specifications, verification standards and operations are the author's. This public version contains no production database, no secrets and no personal information; the demo seed is synthetic, and the only real data present is the read-only React dashboard snapshot and screenshots described in the security boundary above.
 
 ## Author
 

@@ -9,14 +9,17 @@ with runs as (
     from {{ ref('fact_race_result') }}
     where status = 'completed' and trainer_id is not null
     {% if is_incremental() %}
-        and {{ incremental_source_filter('race_date', 37, 365) }}
+        -- Season-to-date needs source back to season start (1 Sep):
+        -- 372d lookback, NOT 37d (37d silently truncated season counts
+        -- on every daily rerun; found 2026-12-30, prod sum 1366 vs 3968).
+        and {{ incremental_source_filter('race_date', 372, 365) }}
     {% endif %}
 ),
 trainer_days as (
     select distinct race_date as as_of_race_date, racing_season, trainer_id, trainer_name from runs
 )
 select
-    d.trainer_id, d.trainer_name, d.as_of_race_date, d.racing_season,
+    d.trainer_id, max(d.trainer_name) as trainer_name, d.as_of_race_date, d.racing_season,
     count(r.race_id) as runners_season,
     coalesce(sum(case when r.is_winner then 1 else 0 end),0) as wins_season,
     coalesce(sum(case when r.is_placed then 1 else 0 end),0) as places_season,
@@ -32,4 +35,4 @@ left join runs r
 {% if is_incremental() %}
 where {{ incremental_date_filter('d.as_of_race_date', max_column='as_of_race_date') }}
 {% endif %}
-group by d.trainer_id, d.trainer_name, d.as_of_race_date, d.racing_season
+group by d.trainer_id, d.as_of_race_date, d.racing_season

@@ -11,3 +11,11 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA raw, staging, mart GRANT SELECT ON TABLES TO 
 -- App databases are owned by their service roles, not the superuser.
 ALTER DATABASE airflow OWNER TO airflow_user;
 ALTER DATABASE metabase OWNER TO metabase_app;
+
+-- dbt/pipeline create mart+staging tables AS pipeline_user, so default
+-- privileges must be declared FOR ROLE pipeline_user; the superuser-run
+-- statements above only cover objects the superuser creates. Without
+-- these, metabase_reader gets permission denied on dbt-built tables.
+ALTER DEFAULT PRIVILEGES FOR ROLE pipeline_user IN SCHEMA raw, staging, mart GRANT SELECT ON TABLES TO metabase_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE pipeline_user IN SCHEMA raw, staging, mart, ops GRANT ALL ON TABLES TO pipeline_user;
+ALTER DEFAULT PRIVILEGES FOR ROLE pipeline_user IN SCHEMA raw, staging, mart, ops GRANT ALL ON SEQUENCES TO pipeline_user;

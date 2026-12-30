@@ -139,7 +139,21 @@ def has_explicit_cancellation_evidence(text):
 
 
 def ensure_results_only_schema(conn):
-    """Apply the idempotent results-state migration when present."""
+    """Ensure results-state columns exist.
+
+    Fresh installs get them from sql/001_schema.sql (and the compose
+    initdb mount of 004), so check first and skip the ALTER entirely:
+    the runtime pipeline role is not the table owner and ALTER would
+    fail with "must be owner" even when the columns already exist.
+    Only a pre-results-only database owned by the connecting role
+    takes the migration path."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_schema='ops' AND table_name='ingestion_state' "
+            r"AND column_name LIKE 'results\_%' ESCAPE '\'")
+        if cur.fetchone()[0] >= 9:
+            return True
     migration = ROOT / "sql" / "004_results_only_backfill.sql"
     if not migration.exists():
         return False
