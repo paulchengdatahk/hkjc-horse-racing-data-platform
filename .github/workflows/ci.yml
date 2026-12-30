@@ -1,0 +1,48 @@
+# DRAFT — not pushed. GitHub Actions clean-environment proof for the
+# showcase stack: real Docker, real compose, Airflow layer focused.
+# Metabase is started by compose but not asserted (not the priority).
+name: airflow-compose-ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  compose-airflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare env (demo values only)
+        run: |
+          cp .env.demo.example .env
+          FERNET=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" 2>/dev/null || python3 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
+          sed -i "s|^AIRFLOW_FERNET_KEY=.*|AIRFLOW_FERNET_KEY=$FERNET|" .env
+          mkdir -p logs plugins
+      - name: Compose up (postgres + airflow)
+        run: docker compose up -d --build postgres airflow-init airflow-scheduler airflow-webserver
+      - name: Wait for webserver health
+        run: |
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/health || true)
+            [ "$code" = "200" ] && exit 0
+            sleep 10
+          done
+          docker compose logs --tail=100; exit 1
+      - name: DAG import errors must be zero, DAG paused at creation
+        run: |
+          docker compose exec -T airflow-scheduler airflow dags list-import-errors | tee /tmp/ie.txt
+          grep -q "No data found" /tmp/ie.txt
+          docker compose exec -T airflow-scheduler airflow dags list | tee /tmp/dags.txt
+          grep -E "hkjc_daily.*True" /tmp/dags.txt
+          docker compose exec -T airflow-scheduler airflow tasks list hkjc_daily | tee /tmp/tasks.txt
+          [ "$(grep -c . /tmp/tasks.txt)" -eq 9 ]
+      - name: Demo seed + dbt inside container
+        run: |
+          docker compose exec -T airflow-scheduler python /opt/airflow/hkjc/demo/seed_demo.py
+          docker compose exec -T airflow-scheduler bash -lc "cd /opt/airflow/dbt && dbt deps --profiles-dir /opt/airflow/dbt && dbt run --profiles-dir /opt/airflow/dbt && dbt test --profiles-dir /opt/airflow/dbt"
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: Down
+        if: always()
+        run: docker compose down -v
