@@ -1,12 +1,16 @@
 # HKJC Horse Racing Data Platform
 
+[![CI](https://github.com/paulchengdatahk/hkjc-horse-racing-data-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/paulchengdatahk/hkjc-horse-racing-data-platform/actions/workflows/ci.yml)
+
+CI verifies the Docker Compose stack, Airflow DAG, demo seed and dbt run/test on a clean Linux runner on every push.
+
 A daily batch data platform for Hong Kong horse racing: it ingests public race results, dividends, sectional times and veterinary records, then cleans and models them into queryable, auditable analytical data. It is a personal learning and portfolio project running for real on a dedicated Linux machine at home, every night at 23:30 HKT. It is not a tutorial example.
 
 ![Overview Dashboard](docs/screenshots/overview.png)
 
 ## The short version
 
-- **End-to-end data engineering workflow**: ingestion, raw data retention, loading, dbt modelling, 104 dbt data tests, dashboards, backup and a restore exercise, all running in production. Gaps that are not yet closed are listed in Section 12, not blurred into "planned" or "done".
+- **End-to-end data engineering workflow**: ingestion, raw data retention, loading, dbt modelling, 105 dbt data tests, dashboards, backup and a restore exercise, all running in production. Gaps that are not yet closed are listed in Section 12, not blurred into "planned" or "done".
 - **Driven by business questions**: eight analytical questions, six modelled and on dashboards, two available as ad hoc SQL. Completion status is stated plainly below.
 - **Every decision has a trade-off**: why batch and not streaming, why raw HTML is retained, why the two veterinary sources stay separate, why the backup identity can create but never read or delete.
 - **Reliability, measured**: idempotent re-runs leave row counts unchanged; one restore drill completed with table-by-table reconciliation; failures notify immediately.
@@ -116,13 +120,13 @@ Grain, window and as-of definition for the main marts:
 | `odds_calibration` | One odds band (seven total) | Complete-coverage period from 2024-09-01 | Aggregate statistic on final win odds `win_odds`; implied probability is the average of `1 / win_odds`, with no overround normalization |
 | `vet_return` | Source × incident category | First completed start after the incident | Two sources computed separately, never merged; no control group yet |
 
-Odds calibration sample sizes, in runner observations per band: 1–2: 240; 2–3: 735; 3–5: 2,242; 5–10: 5,094; 10–20: 5,899; 20–50: 5,733; 50+: 4,709. Confidence intervals are not computed, a known limitation, so gaps in small-sample bands should not be over-interpreted. All four newer marts in the lineage diagram (`trainer_form`, `draw_bias`, `odds_calibration`, `vet_return`) are implemented, shown as solid lines. The 104 data tests are the current `dbt test` execution count, excluding other validator checks.
+Odds calibration sample sizes, in runner observations per band: 1–2: 240; 2–3: 735; 3–5: 2,242; 5–10: 5,094; 10–20: 5,899; 20–50: 5,733; 50+: 4,709. Confidence intervals are not computed, a known limitation, so gaps in small-sample bands should not be over-interpreted. All four newer marts in the lineage diagram (`trainer_form`, `draw_bias`, `odds_calibration`, `vet_return`) are implemented, shown as solid lines. The 105 data tests are the current `dbt test` execution count, excluding other validator checks.
 
 ## 7. Data Quality & Reliability
 
 In plain terms: data that is wrong without saying so is the dangerous kind. This section is about making errors fail loudly instead of quietly handing you wrong numbers.
 
-- **104 dbt data tests** run automatically after every modelling run; failure fails the DAG
+- **105 dbt data tests** run automatically after every modelling run; failure fails the DAG
 - Incremental loading with idempotency, verified by re-runs with identical row counts
 - Incremental window trade-off: `fact_race_result` merges over a 7-day lookback; `jockey_form_30d` uses a 37-day source window (30-day form plus buffer); `trainer_form` reads 372 days of source because its counts are season-to-date from 1 September; `horse_form` reads each in-window horse's full history because last-five-runs has no time bound. Windows differ per mart, sized to each calculation. Official revisions inside a window are absorbed; historical revisions outside it are not guaranteed to be captured and need a full refresh or backfill. The 7-day window is an engineering trade-off, not a promise that every historical revision lands
 - Calendar-driven scheduling: non-race days skip race ingestion automatically
