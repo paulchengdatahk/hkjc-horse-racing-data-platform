@@ -9,6 +9,9 @@
 # put it behind your own VPN/reverse proxy; never publish these ports.
 
 x-airflow-common: &airflow-common
+  # Run as the host user on Linux so bind-mounted logs/dbt/data stay writable
+  # (image default uid 50000 cannot write a clone owned by your uid).
+  user: "${AIRFLOW_UID:-50000}:0"
   image: hkjc-airflow:latest
   build:
     context: .
