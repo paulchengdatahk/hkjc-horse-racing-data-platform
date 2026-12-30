@@ -9,9 +9,8 @@
 # put it behind your own VPN/reverse proxy; never publish these ports.
 
 x-airflow-common: &airflow-common
-  # Run as the host user on Linux so bind-mounted logs/dbt/data stay writable
-  # (image default uid 50000 cannot write a clone owned by your uid).
-  user: "${AIRFLOW_UID:-50000}:0"
+  # Image default user (airflow, uid 50000): it has a username/home in the
+  # image, which Airflow requires. Do not override with a host uid.
   image: hkjc-airflow:latest
   build:
     context: .
@@ -47,8 +46,14 @@ x-airflow-common: &airflow-common
     - ./:/opt/airflow/hkjc
     - ./dags:/opt/airflow/dags
     - ./dbt:/opt/airflow/dbt
-    - ./logs:/opt/airflow/logs
-    - ./plugins:/opt/airflow/plugins
+    # Named volumes for everything Airflow/dbt/pipeline writes, so a Linux
+    # clone owned by your uid never blocks uid 50000 (bind-mount trap).
+    - airflow_logs:/opt/airflow/logs
+    - airflow_plugins:/opt/airflow/plugins
+    - dbt_target:/opt/airflow/dbt/target
+    - dbt_logs:/opt/airflow/dbt/logs
+    - dbt_packages:/opt/airflow/dbt/dbt_packages
+    - hkjc_data:/opt/airflow/hkjc/data
   depends_on:
     postgres:
       condition: service_healthy
@@ -153,3 +158,9 @@ services:
 
 volumes:
   pgdata:
+  airflow_logs:
+  airflow_plugins:
+  dbt_target:
+  dbt_logs:
+  dbt_packages:
+  hkjc_data:

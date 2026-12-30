@@ -1,4 +1,4 @@
-# DRAFT — not pushed. GitHub Actions clean-environment proof for the
+# GitHub Actions clean-environment proof for the
 # showcase stack: real Docker, real compose, Airflow layer focused.
 # Metabase is started by compose but not asserted (not the priority).
 name: airflow-compose-ci
@@ -17,8 +17,6 @@ jobs:
           cp .env.demo.example .env
           FERNET=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" 2>/dev/null || python3 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
           sed -i "s|^AIRFLOW_FERNET_KEY=.*|AIRFLOW_FERNET_KEY=$FERNET|" .env
-          mkdir -p logs plugins
-          echo "AIRFLOW_UID=$(id -u)" >> .env
       - name: Compose up (postgres + airflow)
         run: docker compose up -d --build postgres airflow-init airflow-scheduler airflow-webserver
       - name: Wait for webserver health

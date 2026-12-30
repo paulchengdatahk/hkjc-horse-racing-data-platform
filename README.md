@@ -208,11 +208,7 @@ cp .env.demo.example .env
 
 Edit `.env` and replace every CHANGE_ME with your own passwords. Two values need care: `AIRFLOW_FERNET_KEY` must be a real Fernet key (generate one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`; an arbitrary password will not work, and changing it later makes previously encrypted values unreadable), and the password inside `HKJC_DSN` must match `PIPELINE_DB_PASSWORD` exactly. Avoid `@ : / '` characters in passwords, which break DSN parsing. Leave Discord and backup settings empty and they are skipped automatically. The DAG is created paused in this showcase stack, so a fresh clone never crawls HKJC on its own; unpause it in Airflow only if you deliberately want live ingestion.
 
-On Linux, set `AIRFLOW_UID` in `.env` to your uid (`id -u`) so Airflow can write the bind-mounted `logs/` directory; macOS can leave the default.
-
-```bash
-mkdir -p logs plugins
-```
+Airflow runs as its image user; logs, dbt output and pipeline data live in named Docker volumes, so no host directory permissions need fixing on Linux or macOS.
 
 ```bash
 docker compose up -d --build
